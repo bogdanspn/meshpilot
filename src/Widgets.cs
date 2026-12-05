@@ -172,12 +172,12 @@ public sealed class DeviceCard : Widget
 
     public DeviceCard(DeviceVm d, bool busy) { _d = d; _busy = busy; }
 
-    int HeaderH => Dp(40);
+    int HeaderH => Dp(32);
     int RowH => Dp(30);
     public int PreferredHeight => HeaderH + _d.Radios.Count * RowH + Dp(8);
-    int TextLeft => Dp(50);
-    Rectangle EditBtn => new(Width - Dp(38), Dp(6), Dp(30), Dp(30));
-    Rectangle TitleRect => new(TextLeft, Dp(10), EditBtn.Left - Dp(8) - TextLeft, Dp(22));
+    int TextLeft => Dp(42);
+    Rectangle EditBtn => new(Width - Dp(38), Dp(4), Dp(28), Dp(28));
+    Rectangle TitleRect => new(TextLeft, Dp(7), EditBtn.Left - Dp(8) - TextLeft, Dp(22));
     Rectangle Row(int i) => new(0, HeaderH + i * RowH, Width, RowH);
     Rectangle Btn(int i, int slot) { var r = Row(i); return new(Width - Dp(38) - slot * Dp(32), r.Top + (RowH - Dp(28)) / 2, Dp(28), Dp(28)); }
     // slots right to left: 0 pin, 1 connect, 2 test
@@ -189,10 +189,10 @@ public sealed class DeviceCard : Widget
                   _d.Current ? Theme.Mix(T.Border, T.Accent, lit ? 0.75 : 0.55) : lit ? T.BorderHover : T.Border);
 
         // numbered dot (green when you're connected to any radio of this device)
-        var dot = new Rectangle(Dp(12), Dp(9), Dp(26), Dp(26));
+        var dot = new Rectangle(Dp(12), Dp(8), Dp(20), Dp(20));   // centred on the title line
         var dc = _d.Current ? TrayIcons.ColorOf(IconState.Pinned) : T.Dark ? Color.FromArgb(92, 92, 92) : Color.FromArgb(138, 138, 138);
         using (var b = new SolidBrush(dc)) g.FillEllipse(b, dot);
-        DrawStr(g, _d.Number.ToString(), F(9.5f, FontStyle.Bold), Color.White, dot, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        DrawStr(g, _d.Number.ToString(), F(8.25f, FontStyle.Bold), Color.White, dot, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
         var tr = TitleRect;
         if (Editing)
