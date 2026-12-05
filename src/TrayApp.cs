@@ -10,8 +10,13 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     readonly NotifyIcon _ni = new();
     readonly Flyout _fly;
     string _busyText = "";
+    // Reading the BSSID or scanning counts as location use in Windows, so nothing polls in the background:
+    // _poll only runs while the flyout is open; otherwise we react to WLAN notifications.
     readonly System.Windows.Forms.Timer _poll = new() { Interval = 3000 };
-    readonly System.Windows.Forms.Timer _scan = new() { Interval = 60_000 };
+    readonly System.Windows.Forms.Timer _settle = new() { Interval = 1200 };          // debounce connect/roam bursts
+    readonly System.Windows.Forms.Timer _retry = new() { Interval = 120_000 };        // re-check pin while off the pinned radio
+    readonly System.Windows.Forms.Timer _fallback = new() { Interval = 60_000 };      // only if notifications are unavailable
+    readonly Control _ui = new();
 
     List<Bss> _nodes = new();
     Connection? _conn;
@@ -33,13 +38,17 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         };
 
         _s.MainKey = SpeedProbe.GatewayMac() is string gm ? Settings.DeviceKey(gm) : null;
-        _poll.Tick += (_, _) => Poll();
-        _scan.Tick += async (_, _) => await RefreshNodesAsync();
+        _ui.CreateControl();
+        _poll.Tick += (_, _) => { if (_fly.Visible) Poll(); else _poll.Stop(); };
+        _settle.Tick += (_, _) => { _settle.Stop(); Poll(); };
+        _retry.Tick += (_, _) => { _retry.Stop(); Poll(); };
+        _fallback.Tick += (_, _) => Poll();
+        _wlan.Notification += OnWlanNotification;
+        bool events = _wlan.StartNotifications();
+        if (!events) _fallback.Start();
         Poll();
         _ = RefreshNodesAsync();
-        _poll.Start();
-        _scan.Start();
-        Log.Write($"MeshPilot started; pinned={_s.PinnedBssid ?? "none"} keepPinned={_s.KeepPinned}");
+        Log.Write($"MeshPilot started; pinned={_s.PinnedBssid ?? "none"} keepPinned={_s.KeepPinned} events={(events ? "on" : "off, polling every 60 s")}");
     }
 
     /// <summary>"Node 2 2.4 GHz": device name plus band of the radio.</summary>
@@ -48,6 +57,25 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         var name = _s.DeviceName(Settings.DeviceKey(bssid));
         var b = _nodes.FirstOrDefault(n => n.Bssid == bssid);
         return b != null ? $"{name} {b.Band}" : name;
+    }
+
+    // ---------- WLAN events ----------
+
+    void OnWlanNotification(uint source, int code, uint value)
+    {
+        if (_ui.IsDisposed) return;
+        _ui.BeginInvoke(() =>
+        {
+            if (source == Wlan.SourceMsm && code == Wlan.MsmSignalQuality)
+            {
+                // signal changes arrive with the new quality: update without touching the BSSID
+                if (_conn != null && Math.Abs(_conn.Quality - (int)value) >= 3) { _conn = _conn with { Quality = (int)value }; UpdateIcon(); }
+                return;
+            }
+            bool changed = (source == Wlan.SourceAcm && code is Wlan.AcmConnectionComplete or Wlan.AcmDisconnected)
+                        || (source == Wlan.SourceMsm && code is Wlan.MsmConnected or Wlan.MsmRoamingEnd or Wlan.MsmDisconnected);
+            if (changed) { _settle.Stop(); _settle.Start(); }   // one Poll after the burst settles
+        });
     }
 
     // ---------- state ----------
@@ -118,15 +146,19 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     {
         if (_conn == null || _s.PinnedBssid == null || _conn.Bssid == _s.PinnedBssid) return;
         if (_s.PinnedSsid != null && _conn.Ssid != _s.PinnedSsid) return;           // different network: leave it alone
-        if (DateTime.Now - _lastPinAttempt < TimeSpan.FromSeconds(45)) return;      // cooldown, never flap
+        if (DateTime.Now - _lastPinAttempt < TimeSpan.FromSeconds(45)) { _retry.Stop(); _retry.Interval = 46_000; _retry.Start(); return; }   // cooldown, never flap
         _lastPinAttempt = DateTime.Now;
 
         _wlan.Scan();
         await Task.Delay(4000);
         _nodes = Visible(_wlan.GetBssList());
         var target = _nodes.FirstOrDefault(n => n.Bssid == _s.PinnedBssid);
-        if (target == null) { Log.Write($"on {Label(_conn.Bssid)}; pinned node not visible - staying"); return; }
-        if (target.Quality < _s.MinSignal) { Log.Write($"on {Label(_conn.Bssid)}; pinned at {target.Quality}% < {_s.MinSignal}% - staying"); return; }
+        if (target == null || target.Quality < _s.MinSignal)
+        {
+            Log.Write(target == null ? $"on {Label(_conn.Bssid)}; pinned radio not visible - staying" : $"on {Label(_conn.Bssid)}; pinned at {target.Quality}% < {_s.MinSignal}% - staying");
+            _retry.Stop(); _retry.Interval = 120_000; _retry.Start();   // look again in 2 minutes, not continuously
+            return;
+        }
         int rc = _wlan.ConnectTo(_conn.Profile, target.Bssid);
         Log.Write($"on {Label(_conn.Bssid)}; pinned visible at {target.Quality}% -> reconnecting (rc={rc})");
     }
@@ -263,8 +295,10 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     {
         if (_fly.Visible) { _fly.HideFlyout(); return; }
         if ((DateTime.Now - _fly.HiddenAt).TotalMilliseconds < 300) return;   // the click that just closed it
+        Poll();
         _fly.Apply(Model(), force: true);
         _fly.ShowNear(Cursor.Position);
+        _poll.Start();
         _ = RefreshNodesAsync();
     }
 
@@ -336,7 +370,8 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     {
         Log.Write("MeshPilot exiting");
         _testCts?.Cancel();
-        _poll.Stop(); _scan.Stop();
+        _poll.Stop(); _settle.Stop(); _retry.Stop(); _fallback.Stop();
+        _wlan.Notification -= OnWlanNotification;
         _fly.Dispose();
         _ni.Visible = false;
         _ni.Dispose();

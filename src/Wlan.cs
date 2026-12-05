@@ -100,7 +100,42 @@ public sealed class Wlan : IDisposable
         finally { Marshal.FreeHGlobal(buf); }
     }
 
-    public void Dispose() => WlanCloseHandle(_h, IntPtr.Zero);
+    /// <summary>
+    /// Raised (on a WLAN worker thread) for ACM/MSM notifications: (source, code, value).
+    /// value carries the signal quality for MSM signal_quality_change, otherwise 0.
+    /// Event-driven updates avoid polling the BSSID, which Windows counts as location use.
+    /// </summary>
+    public event Action<uint, int, uint>? Notification;
+    NotificationCallback? _cb;   // keep the delegate alive while registered
+
+    public const uint SourceAcm = 0x08, SourceMsm = 0x10;
+    public const int AcmConnectionComplete = 10, AcmDisconnected = 21;
+    public const int MsmConnected = 4, MsmRoamingEnd = 6, MsmSignalQuality = 8, MsmDisconnected = 10;
+
+    public bool StartNotifications()
+    {
+        _cb = (data, _) =>
+        {
+            try
+            {
+                uint source = (uint)Marshal.ReadInt32(data);
+                int code = Marshal.ReadInt32(data, 4);
+                // WLAN_NOTIFICATION_DATA: DWORD source, DWORD code, GUID iface (16), DWORD dataSize, PVOID data
+                int size = Marshal.ReadInt32(data, 24);
+                IntPtr pData = Marshal.ReadIntPtr(data, IntPtr.Size == 8 ? 32 : 28);
+                uint value = source == SourceMsm && code == MsmSignalQuality && size >= 4 && pData != IntPtr.Zero ? (uint)Marshal.ReadInt32(pData) : 0;
+                Notification?.Invoke(source, code, value);
+            }
+            catch { /* never let an exception escape into native code */ }
+        };
+        return WlanRegisterNotification(_h, SourceAcm | SourceMsm, true, _cb, IntPtr.Zero, IntPtr.Zero, out _) == 0;
+    }
+
+    public void Dispose()
+    {
+        if (_cb != null) WlanRegisterNotification(_h, 0, true, null, IntPtr.Zero, IntPtr.Zero, out _);
+        WlanCloseHandle(_h, IntPtr.Zero);
+    }
 
     static string Mac(byte[] m) => string.Join(":", m.Take(6).Select(x => x.ToString("x2")));
     static void Check(int rc, string fn) { if (rc != 0) throw new InvalidOperationException($"{fn} failed ({rc})"); }
@@ -114,6 +149,8 @@ public sealed class Wlan : IDisposable
     [DllImport("wlanapi.dll")] static extern int WlanGetNetworkBssList(IntPtr h, ref Guid g, IntPtr ssid, int bssType, bool secEnabled, IntPtr r, out IntPtr list);
     [DllImport("wlanapi.dll")] static extern int WlanQueryInterface(IntPtr h, ref Guid g, int opCode, IntPtr r, out int size, out IntPtr data, IntPtr valueType);
     [DllImport("wlanapi.dll")] static extern int WlanConnect(IntPtr h, ref Guid g, ref WLAN_CONNECTION_PARAMETERS p, IntPtr r);
+    delegate void NotificationCallback(IntPtr data, IntPtr context);
+    [DllImport("wlanapi.dll")] static extern int WlanRegisterNotification(IntPtr h, uint source, bool ignoreDuplicate, NotificationCallback? cb, IntPtr ctx, IntPtr r, out uint prev);
 
     [StructLayout(LayoutKind.Sequential)]
     struct DOT11_SSID { public uint uSSIDLength; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] ucSSID; }

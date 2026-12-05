@@ -76,3 +76,5 @@ Each radio of a mesh node has its own BSSID, and a node's radios share all but t
 ## Privacy
 
 Everything stays on your machine. The only network traffic MeshPilot makes is the speed-test download from `TestUrl` (Cloudflare by default) and pings to your default gateway.
+
+Windows treats Wi-Fi scans and reading the access point you're connected to as location data, so the taskbar shows **Location in use by MeshPilot** while it does that. MeshPilot doesn't poll in the background. It listens for Windows Wi-Fi events (connect, disconnect, roam, signal change) and only scans when you open the flyout, run a speed test, or after Windows roams you off the pinned radio. If location access for desktop apps is turned off in Windows settings, MeshPilot can't see the individual radios.
