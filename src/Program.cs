@@ -101,28 +101,67 @@ static class Program
         public void OpenLog() { } public void OpenSettings() { } public void Quit() { }
     }
 
-    /// <summary>Marketing shot: flyout with rounded corners and a soft shadow on a gradient, above a slim taskbar.</summary>
+    /// <summary>Marketing shot: the flyout above a realistic Windows 11 system tray, on a gradient background.</summary>
     static Bitmap Hero(Bitmap fly, bool dark, float sc, IconState state, int level)
     {
         int S(float v) => (int)Math.Round(v * sc);
-        int margin = S(110), taskbar = S(48), gap = S(12);
-        int w = fly.Width + margin * 2, h = fly.Height + S(70) + gap + taskbar;
+        int taskbar = S(48), gap = S(12), top = S(56), right = S(12);
+        int w = fly.Width + S(260), h = top + fly.Height + gap + taskbar;
         var bmp = new Bitmap(w, h);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
-        // background: diagonal gradient plus two soft glows
+        // desktop: diagonal gradient plus two soft glows
         var full = new Rectangle(0, 0, w, h);
         var (c1, c2, glowA, glowB) = dark
             ? (Color.FromArgb(15, 23, 42), Color.FromArgb(46, 16, 101), Color.FromArgb(70, 16, 185, 129), Color.FromArgb(80, 59, 130, 246))
             : (Color.FromArgb(224, 242, 254), Color.FromArgb(237, 233, 254), Color.FromArgb(90, 52, 211, 153), Color.FromArgb(80, 96, 165, 250));
         using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(full, c1, c2, 35f)) g.FillRectangle(bg, full);
-        Glow(g, new RectangleF(-w * 0.25f, h * 0.35f, w * 0.8f, w * 0.8f), glowA);
-        Glow(g, new RectangleF(w * 0.5f, -w * 0.35f, w * 0.8f, w * 0.8f), glowB);
+        Glow(g, new RectangleF(-w * 0.3f, h * 0.3f, w * 0.8f, w * 0.8f), glowA);
+        Glow(g, new RectangleF(w * 0.45f, -w * 0.4f, w * 0.8f, w * 0.8f), glowB);
 
-        // flyout: soft shadow, rounded clip, hairline border
-        var fr = new Rectangle((w - fly.Width) / 2, S(70) - S(14), fly.Width, fly.Height);
+        // ---- taskbar + system tray, laid out right to left like Windows 11 ----
+        var fg = dark ? Color.White : Color.FromArgb(27, 27, 27);
+        var tb = new Rectangle(0, h - taskbar, w, taskbar);
+        using (var tbBrush = new SolidBrush(dark ? Color.FromArgb(238, 32, 32, 32) : Color.FromArgb(240, 238, 241, 246))) g.FillRectangle(tbBrush, tb);
+        using (var line = new Pen(dark ? Color.FromArgb(50, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0))) g.DrawLine(line, 0, tb.Top, w, tb.Top);
+        int cy = tb.Top + taskbar / 2, x = w - right;
+        var glyphFont = Fonts.Get(Theme.GlyphFont, 11f, FontStyle.Regular);
+        var smallFont = Fonts.Get(Theme.TextFont, 8.25f, FontStyle.Regular);
+        const TextFormatFlags C = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+        Rectangle Slot(int width) { x -= width; return new Rectangle(x, tb.Top + S(4), width, taskbar - S(8)); }
+        void GlyphAt(Rectangle r, string gl, Font? f = null) => TextRenderer.DrawText(g, gl, f ?? glyphFont, r, fg, C);
+        void TwoLines(Rectangle r, string a, string b, TextFormatFlags align)
+        {
+            int lh = S(16);
+            TextRenderer.DrawText(g, a, smallFont, new Rectangle(r.X, cy - lh, r.Width, lh), fg, align | TextFormatFlags.Bottom | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, b, smallFont, new Rectangle(r.X, cy + S(1), r.Width, lh), fg, align | TextFormatFlags.Top | TextFormatFlags.NoPadding);
+        }
+
+        GlyphAt(Slot(S(34)), "");                                   // notification bell
+        x -= S(6);
+        TwoLines(Slot(S(72)), "02:21", "05.12.2026", TextFormatFlags.Right); // clock
+        x -= S(8);
+        var qs = Slot(S(78));                                             // quick settings: Wi-Fi + volume
+        GlyphAt(new Rectangle(qs.X, qs.Y, qs.Width / 2, qs.Height), "");
+        GlyphAt(new Rectangle(qs.X + qs.Width / 2, qs.Y, qs.Width / 2, qs.Height), "");
+        x -= S(4);
+        TwoLines(Slot(S(40)), "ENG", "US", TextFormatFlags.HorizontalCenter); // input language
+        x -= S(6);
+        var mine = Slot(S(32));                                           // MeshPilot (flyout open => highlighted)
+        var hl = new Rectangle(mine.X, cy - S(16), S(32), S(32));
+        using (var hp = TrayIcons.RoundRect(hl, S(4)))
+        using (var hb = new SolidBrush(dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(14, 0, 0, 0))) g.FillPath(hb, hp);
+        TrayIcons.DrawGlyph(g, RectangleF.Inflate(hl, -S(8), -S(8)), TrayIcons.ColorOf(state), level, 2.8f);
+        var other = Slot(S(32));                                          // a generic neighbour tray icon
+        using (var ob = new Pen(fg, S(1.4f))) g.DrawEllipse(ob, other.X + S(9), cy - S(7), S(14), S(14));
+        using (var od = new SolidBrush(Color.FromArgb(14, 165, 233))) g.FillEllipse(od, other.X + S(18), cy + S(1), S(7), S(7));
+        GlyphAt(Slot(S(32)), "", Fonts.Get(Theme.GlyphFont, 9f, FontStyle.Regular)); // show hidden icons chevron
+
+        // ---- flyout: centred over its tray icon, kept 12 px from the screen edge ----
+        int fx = Math.Clamp(mine.X + mine.Width / 2 - fly.Width / 2, S(12), w - fly.Width - S(12));
+        var fr = new Rectangle(fx, tb.Top - gap - fly.Height, fly.Width, fly.Height);
         float rad = S(8);
         for (int i = 18; i >= 1; i--)
         {
@@ -138,19 +177,6 @@ static class Program
             using var pen = new Pen(dark ? Color.FromArgb(70, 70, 70) : Color.FromArgb(215, 215, 215));
             g.DrawPath(pen, clip);
         }
-
-        // taskbar with the tray icon under the flyout and a clock
-        var tb = new Rectangle(0, h - taskbar, w, taskbar);
-        using (var tbBrush = new SolidBrush(dark ? Color.FromArgb(225, 28, 28, 28) : Color.FromArgb(225, 243, 243, 243))) g.FillRectangle(tbBrush, tb);
-        using (var line = new Pen(dark ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(40, 0, 0, 0))) g.DrawLine(line, 0, tb.Top, w, tb.Top);
-        var trayCenter = new Point(fr.X + fr.Width / 2, tb.Top + taskbar / 2);
-        var hl = new Rectangle(trayCenter.X - S(18), trayCenter.Y - S(18), S(36), S(36));
-        using (var hp = TrayIcons.RoundRect(hl, S(5)))
-        using (var hb = new SolidBrush(dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0))) g.FillPath(hb, hp);
-        TrayIcons.DrawGlyph(g, RectangleF.Inflate(hl, -S(8), -S(8)), TrayIcons.ColorOf(state), level, 2.6f);
-        var fg = dark ? Color.White : Color.FromArgb(27, 27, 27);
-        TextRenderer.DrawText(g, "02:16", Fonts.Get(Theme.TextFont, 9f, FontStyle.Regular), new Rectangle(w - S(90), tb.Top, S(70), taskbar), fg,
-                              TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         return bmp;
     }
 
