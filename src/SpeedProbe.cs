@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 
 namespace MeshPilot;
 
@@ -77,4 +78,17 @@ public static class SpeedProbe
             .SelectMany(n => n.GetIPProperties().GatewayAddresses)
             .Select(g => g.Address)
             .FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !a.Equals(System.Net.IPAddress.Any));
+
+    /// <summary>MAC address of the default gateway (the main router), via ARP. Null if unknown.</summary>
+    public static string? GatewayMac()
+    {
+        var gw = Gateway();
+        if (gw == null) return null;
+        var mac = new byte[6];
+        int len = mac.Length;
+        if (SendARP(BitConverter.ToInt32(gw.GetAddressBytes(), 0), 0, mac, ref len) != 0 || len < 6) return null;
+        return string.Join(":", mac.Select(b => b.ToString("x2")));
+    }
+
+    [DllImport("iphlpapi.dll")] static extern int SendARP(int destIp, int srcIp, byte[] mac, ref int len);
 }

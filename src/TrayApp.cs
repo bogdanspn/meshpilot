@@ -32,6 +32,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
             Theme.Refresh(); _fly.Apply(Model(), force: true);
         };
 
+        _s.MainKey = SpeedProbe.GatewayMac() is string gm ? Settings.DeviceKey(gm) : null;
         _poll.Tick += (_, _) => Poll();
         _scan.Tick += async (_, _) => await RefreshNodesAsync();
         Poll();
@@ -39,6 +40,14 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         _poll.Start();
         _scan.Start();
         Log.Write($"MeshPilot started; pinned={_s.PinnedBssid ?? "none"} keepPinned={_s.KeepPinned}");
+    }
+
+    /// <summary>"Satellite 1 2.4 GHz": device name plus band of the radio.</summary>
+    string Label(string bssid)
+    {
+        var name = _s.DeviceName(Settings.DeviceKey(bssid));
+        var b = _nodes.FirstOrDefault(n => n.Bssid == bssid);
+        return b != null ? $"{name} {b.Band}" : name;
     }
 
     // ---------- state ----------
@@ -50,9 +59,9 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         {
             if (_lastBssid != null && _conn != null)
             {
-                Log.Write($"roam: {_s.NameOf(_lastBssid)} -> {_s.NameOf(_conn.Bssid)}");
+                Log.Write($"roam: {Label(_lastBssid)} -> {Label(_conn.Bssid)}");
                 if (!_busy && _lastBssid == _s.PinnedBssid && _s.KeepPinned)
-                    Notify($"Windows moved you to {_s.NameOf(_conn.Bssid)}", "Moving back to the pinned node…");
+                    Notify($"Windows moved you to {Label(_conn.Bssid)}", "Moving back to the pinned radio\u2026");
             }
             else if (_conn == null) Log.Write("disconnected");
             _lastBssid = _conn?.Bssid;
@@ -69,7 +78,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         var node = _nodes.FirstOrDefault(n => n.Bssid == _conn.Bssid);
         var state = _s.PinnedBssid == null || _conn.Bssid == _s.PinnedBssid ? IconState.Pinned : IconState.Other;
         var band = node != null ? $"\n{node.Band}, channel {node.Channel}" : "";
-        SetIcon(state, _conn.Quality, $"{_s.NameOf(_conn.Bssid)}{band}\nSignal {_conn.Quality}%, link {_conn.RxMbps} Mbps");
+        SetIcon(state, _conn.Quality, $"{Label(_conn.Bssid)}{band}\nSignal {_conn.Quality}%, link {_conn.RxMbps} Mbps");
     }
 
     void SetIcon(IconState st, int q, string tip)
@@ -88,6 +97,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         {
             _wlan.Scan();
             await Task.Delay(4000);
+            _s.MainKey = SpeedProbe.GatewayMac() is string gm ? Settings.DeviceKey(gm) : _s.MainKey;
             _nodes = Visible(_wlan.GetBssList());
         }
         finally { _scanning = false; UpdateIcon(); }
@@ -99,7 +109,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         var ssid = _conn?.Ssid ?? _s.PinnedSsid;
         return all.Where(b => b.Ssid == ssid && !(_s.SkipTwoPointFour && b.Band == "2.4 GHz"))
                   .GroupBy(b => b.Bssid).Select(g => g.OrderByDescending(x => x.Quality).First())
-                  .OrderBy(b => _s.NumberOf(b.Bssid)).ToList();
+                  .OrderBy(b => _s.DeviceNumber(Settings.DeviceKey(b.Bssid))).ThenByDescending(b => b.FreqMHz).ToList();
     }
 
     // ---------- keep pinned ----------
@@ -115,10 +125,10 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         await Task.Delay(4000);
         _nodes = Visible(_wlan.GetBssList());
         var target = _nodes.FirstOrDefault(n => n.Bssid == _s.PinnedBssid);
-        if (target == null) { Log.Write($"on {_s.NameOf(_conn.Bssid)}; pinned node not visible - staying"); return; }
-        if (target.Quality < _s.MinSignal) { Log.Write($"on {_s.NameOf(_conn.Bssid)}; pinned at {target.Quality}% < {_s.MinSignal}% - staying"); return; }
+        if (target == null) { Log.Write($"on {Label(_conn.Bssid)}; pinned node not visible - staying"); return; }
+        if (target.Quality < _s.MinSignal) { Log.Write($"on {Label(_conn.Bssid)}; pinned at {target.Quality}% < {_s.MinSignal}% - staying"); return; }
         int rc = _wlan.ConnectTo(_conn.Profile, target.Bssid);
-        Log.Write($"on {_s.NameOf(_conn.Bssid)}; pinned visible at {target.Quality}% -> reconnecting (rc={rc})");
+        Log.Write($"on {Label(_conn.Bssid)}; pinned visible at {target.Quality}% -> reconnecting (rc={rc})");
     }
 
     void Connect(Bss n)
@@ -126,7 +136,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         if (_conn == null) return;
         _lastPinAttempt = DateTime.Now;   // don't let keep-pinned fight a manual choice immediately
         int rc = _wlan.ConnectTo(_conn.Profile, n.Bssid);
-        Log.Write($"manual connect -> {_s.NameOf(n.Bssid)} (rc={rc})");
+        Log.Write($"manual connect -> {Label(n.Bssid)} (rc={rc})");
     }
 
     void Pin(Bss n)
@@ -134,7 +144,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         _s.PinnedBssid = n.Bssid;
         _s.PinnedSsid = n.Ssid;
         _s.Save();
-        Log.Write($"pinned {_s.NameOf(n.Bssid)}");
+        Log.Write($"pinned {Label(n.Bssid)}");
         if (_conn?.Bssid != n.Bssid) Connect(n);
         UpdateIcon();
     }
@@ -151,19 +161,19 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         var results = new Dictionary<Bss, double>();
         try
         {
-            SetIcon(IconState.Busy, 100, "Scanning for nodes…");
+            SetIcon(IconState.Busy, 100, "Scanning\u2026");
             _wlan.Scan();
             await Task.Delay(4000, ct);
             var cands = Visible(_wlan.GetBssList()).Where(b => b.Quality >= _s.MinSignal).ToList();
             if (cands.Count == 0) { Notify("No nodes found", $"Nothing above {_s.MinSignal}% signal."); return; }
             // test the node we're on first, so a single-node result costs no reconnect
             cands = cands.OrderByDescending(c => c.Bssid == _conn?.Bssid).ToList();
-            Log.Write($"speed test: {cands.Count} node(s): {string.Join(", ", cands.Select(c => $"{_s.NameOf(c.Bssid)} {c.Quality}%"))}");
+            Log.Write($"speed test: {cands.Count} node(s): {string.Join(", ", cands.Select(c => $"{Label(c.Bssid)} {c.Quality}%"))}");
 
             for (int i = 0; i < cands.Count; i++)
             {
                 var c = cands[i];
-                var name = _s.NameOf(c.Bssid);
+                var name = Label(c.Bssid);
                 _testingBssid = c.Bssid;
                 SetIcon(IconState.Busy, c.Quality, $"Testing {name} ({i + 1}/{cands.Count})…");
                 if (!await SwitchAndWaitAsync(profile, c.Bssid, ct)) { Log.Write($"  {name}: could not connect, skipped"); continue; }
@@ -180,20 +190,50 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
             _s.LastTest = DateTime.Now;
             _s.Save();
             await SwitchAndWaitAsync(profile, best.Bssid, ct);
-            var summary = string.Join(", ", results.OrderByDescending(kv => kv.Value).Select(kv => $"{_s.NameOf(kv.Key.Bssid)} {kv.Value:0} Mbps"));
-            Log.Write($"speed test done; pinned {_s.NameOf(best.Bssid)}");
-            Notify($"Pinned {_s.NameOf(best.Bssid)}: {results[best]:0} Mbps", summary);
+            var summary = string.Join(", ", results.OrderByDescending(kv => kv.Value).Select(kv => $"{Label(kv.Key.Bssid)} {kv.Value:0} Mbps"));
+            Log.Write($"speed test done; pinned {Label(best.Bssid)}");
+            Notify($"Pinned {Label(best.Bssid)}: {results[best]:0} Mbps", summary);
         }
         catch (OperationCanceledException) { Log.Write("speed test cancelled"); }
         catch (Exception ex) { Log.Write($"speed test error: {ex.Message}"); Notify("Speed test error", ex.Message); }
-        finally
+        finally { EndBusy(); }
+    }
+
+    void EndBusy()
+    {
+        _busy = false;
+        _testingBssid = null;
+        _lastPinAttempt = DateTime.Now;
+        _testCts = null;
+        Poll();
+    }
+
+    /// <summary>Speed-test one radio, then go back to where we were.</summary>
+    async Task TestRadioAsync(string bssid)
+    {
+        if (_conn == null || _busy) return;
+        var back = _conn.Bssid;
+        var profile = _conn.Profile;
+        _busy = true;
+        _testCts = new CancellationTokenSource();
+        var ct = _testCts.Token;
+        try
         {
-            _busy = false;
-            _testingBssid = null;
-            _lastPinAttempt = DateTime.Now;
-            _testCts = null;
-            Poll();
+            _testingBssid = bssid;
+            var name = Label(bssid);
+            var q = _nodes.FirstOrDefault(n => n.Bssid == bssid)?.Quality ?? 0;
+            SetIcon(IconState.Busy, q, $"Testing {name}\u2026");
+            if (!await SwitchAndWaitAsync(profile, bssid, ct)) { Log.Write($"test {name}: could not connect"); Notify("Could not connect", name); return; }
+            var r = await SpeedProbe.RunAsync(_s.TestUrl, _s.TestSeconds, _s.TestStreams, ct);
+            _s.LastMbps[bssid] = r.Mbps;
+            _s.Save();
+            Log.Write($"test {name}: {r.Mbps:0} Mbps, gateway ping {r.PingMs:0.#} ms, signal {q}%");
+            if (back != bssid) await SwitchAndWaitAsync(profile, back, ct);
+            Notify($"{name}: {r.Mbps:0} Mbps", $"Gateway ping {r.PingMs:0.#} ms, signal {q}%");
         }
+        catch (OperationCanceledException) { Log.Write("speed test cancelled"); if (_wlan.GetConnection()?.Bssid != back) _wlan.ConnectTo(profile, back); }
+        catch (Exception ex) { Log.Write($"speed test error: {ex.Message}"); Notify("Speed test error", ex.Message); }
+        finally { EndBusy(); }
     }
 
     /// <summary>Connect to a BSSID and wait until associated and the gateway answers.</summary>
@@ -234,14 +274,17 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         var cur = c != null ? _nodes.FirstOrDefault(n => n.Bssid == c.Bssid) : null;
         var state = _busy ? IconState.Busy : c == null ? IconState.Disconnected
                   : _s.PinnedBssid == null || c.Bssid == _s.PinnedBssid ? IconState.Pinned : IconState.Other;
-        string status = c == null ? "Not connected" : _s.NameOf(c.Bssid);
+        string status = c == null ? "Not connected" : _s.DeviceName(Settings.DeviceKey(c.Bssid));
         string detail = c == null ? "Waiting for Wi-Fi…"
                       : (cur != null ? $"{cur.Band} ch{cur.Channel}\t{cur.Rssi} dBm\t" : "") + $"link {c.RxMbps} Mbps";
-        var nodes = _nodes.Select(n => new NodeVm(n.Bssid, _s.NumberOf(n.Bssid), _s.NameOf(n.Bssid),
-                        $"{n.Quality}%\t{n.Band} ch{n.Channel}" + (_s.LastMbps.TryGetValue(n.Bssid, out var m) ? $"\t{m:0} Mbps" : ""),
-                        n.Bssid == c?.Bssid, n.Bssid == _s.PinnedBssid, n.Bssid == _testingBssid)).ToList();
+        var devices = _nodes.GroupBy(n => Settings.DeviceKey(n.Bssid))
+            .Select(g => new DeviceVm(g.Key, _s.DeviceNumber(g.Key), _s.DeviceName(g.Key), g.Any(n => n.Bssid == c?.Bssid),
+                g.Select(n => new RadioVm(n.Bssid, n.Band, n.Channel, n.Quality,
+                                          _s.LastMbps.TryGetValue(n.Bssid, out var m) ? m : null, n.Quality < _s.MinSignal,
+                                          n.Bssid == c?.Bssid, n.Bssid == _s.PinnedBssid, n.Bssid == _testingBssid)).ToList()))
+            .OrderBy(d => d.Number).ToList();
         string info = _s.LastTest is DateTime t ? $"Last speed test {t:ddd HH:mm}" : "No speed test yet";
-        return new FlyoutModel(status, detail, c?.Ssid ?? _s.PinnedSsid ?? "", state, TrayIcons.Level(c?.Quality ?? 0), _scanning, nodes, _busy, _busyText,
+        return new FlyoutModel(status, detail, c?.Ssid ?? _s.PinnedSsid ?? "", state, TrayIcons.Level(c?.Quality ?? 0), _scanning, devices, _busy, _busyText,
                                _s.KeepPinned, _s.PinnedBssid != null, _s.SkipTwoPointFour, AutostartEnabled, info);
     }
 
@@ -259,13 +302,15 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     public void OpenSettings() { _fly.HideFlyout(); _s.Save(); Open(Path.Combine(Settings.Dir, "settings.json")); }
     public void Quit() => ExitThread();
 
-    public void Rename(string bssid, string name)
+    public void Rename(string deviceKey, string name)
     {
-        if (string.IsNullOrWhiteSpace(name)) _s.Names.Remove(bssid); else _s.Names[bssid] = name.Trim();
+        if (string.IsNullOrWhiteSpace(name)) _s.Names.Remove(deviceKey); else _s.Names[deviceKey] = name.Trim();
         _s.Save();
-        Log.Write($"renamed {bssid} -> {_s.NameOf(bssid)}");
+        Log.Write($"renamed {deviceKey} -> {_s.DeviceName(deviceKey)}");
         UpdateIcon();
     }
+
+    public async void TestRadio(string bssid) => await TestRadioAsync(bssid);
 
     void Notify(string title, string text) => _ni.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
 

@@ -2,19 +2,20 @@ using System.Runtime.InteropServices;
 
 namespace MeshPilot;
 
-public sealed record NodeVm(string Bssid, int Number, string Name, string Sub, bool Current, bool Pinned, bool Testing);
+public sealed record RadioVm(string Bssid, string Band, int Channel, int Quality, double? Mbps, bool Weak, bool Current, bool Pinned, bool Testing);
+public sealed record DeviceVm(string Key, int Number, string Name, bool Current, IReadOnlyList<RadioVm> Radios);
 
-public sealed record FlyoutModel(string Status, string Detail, string Ssid, IconState State, int Level, bool Scanning, IReadOnlyList<NodeVm> Nodes,
+public sealed record FlyoutModel(string Status, string Detail, string Ssid, IconState State, int Level, bool Scanning, IReadOnlyList<DeviceVm> Devices,
                                  bool Busy, string BusyText, bool KeepPinned, bool HasPin, bool Skip24, bool Autostart, string Info)
 {
     /// <summary>Cheap structural signature so the panel only rebuilds when something visible changed.</summary>
     public string Key => string.Join("|", Status, Detail, Ssid, State, Level, Scanning, Busy, BusyText, KeepPinned, HasPin, Skip24, Autostart, Info,
-                                     string.Join(";", Nodes.Select(n => $"{n.Bssid},{n.Number},{n.Name},{n.Sub},{n.Current},{n.Pinned},{n.Testing}")));
+                                     string.Join(";", Devices.Select(d => $"{d.Key},{d.Number},{d.Name},{d.Current}:" + string.Join(",", d.Radios))));
 }
 
 public interface IFlyoutActions
 {
-    void Connect(string bssid); void Pin(string bssid); void Unpin(); void Rename(string bssid, string name);
+    void Connect(string bssid); void Pin(string bssid); void Unpin(); void Rename(string deviceKey, string name); void TestRadio(string bssid);
     void FindFastest(); void CancelTest(); void Rescan();
     void SetKeepPinned(bool on); void SetSkip24(bool on); void SetAutostart(bool on);
     void OpenLog(); void OpenSettings(); void Quit();
@@ -76,7 +77,7 @@ public sealed class Flyout : Form
     }
 
     protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); HideFlyout(); }
-    bool IsEditing => _stack.Controls.OfType<NodeCard>().Any(c => c.Editing);
+    bool IsEditing => _stack.Controls.OfType<DeviceCard>().Any(c => c.Editing);
     protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape && !IsEditing) HideFlyout(); base.OnKeyDown(e); }
 
     public void HideFlyout() { if (Visible) { Hide(); HiddenAt = DateTime.Now; } }
@@ -115,14 +116,16 @@ public sealed class Flyout : Form
         head.RefreshClicked += _a.Rescan;
         Add(head, 0, 6);
 
-        Add(new Caption(m.Ssid.Length > 0 ? $"NODES ON {m.Ssid.ToUpperInvariant()}" : "NODES") { Size = new Size(w, Dp(22)) }, 0, 6);
-        if (m.Nodes.Count == 0) Add(new Caption("Scanning…") { Size = new Size(w, Dp(30)) }, 0, 4);
-        foreach (var n in m.Nodes)
+        Add(new Caption(m.Ssid.Length > 0 ? $"MESH NODES ON {m.Ssid.ToUpperInvariant()}" : "MESH NODES") { Size = new Size(w, Dp(22)) }, 0, 6);
+        if (m.Devices.Count == 0) Add(new Caption("Scanning…") { Size = new Size(w, Dp(30)) }, 0, 4);
+        foreach (var d in m.Devices)
         {
-            var card = new NodeCard { Title = n.Name, Number = n.Number, Sub = n.Sub, Current = n.Current, Pinned = n.Pinned, Testing = n.Testing, Busy = m.Busy, Size = new Size(w, Dp(54)) };
-            card.ConnectClicked += () => _a.Connect(n.Bssid);
-            card.PinClicked += () => { if (n.Pinned) _a.Unpin(); else _a.Pin(n.Bssid); };
-            card.Renamed += name => _a.Rename(n.Bssid, name);
+            var card = new DeviceCard(d, m.Busy) { Width = w };
+            card.Height = card.PreferredHeight;
+            card.ConnectClicked += _a.Connect;
+            card.PinClicked += b => { if (d.Radios.First(r => r.Bssid == b).Pinned) _a.Unpin(); else _a.Pin(b); };
+            card.TestClicked += _a.TestRadio;
+            card.Renamed += name => _a.Rename(d.Key, name);
             Add(card, 0, 6);
         }
 
@@ -132,10 +135,10 @@ public sealed class Flyout : Form
         Add(action, 6, 10);
 
         Add(new Caption("BEHAVIOUR") { Size = new Size(w, Dp(20)) }, 0, 2);
-        var keep = new ToggleRow("Keep me on the pinned node", m.HasPin ? "Switch back when Windows roams away" : "Pin a node first", m.KeepPinned) { Size = new Size(w, Dp(44)) };
+        var keep = new ToggleRow("Keep me on the pinned radio", m.HasPin ? "Switch back when Windows roams away" : "Pin a radio first", m.KeepPinned) { Size = new Size(w, Dp(44)) };
         keep.Changed += _a.SetKeepPinned;
         Add(keep, 0, 0);
-        var skip = new ToggleRow("Skip 2.4 GHz nodes", "Only list and test 5 / 6 GHz", m.Skip24) { Size = new Size(w, Dp(44)) };
+        var skip = new ToggleRow("Skip 2.4 GHz radios", "Only list and test 5 / 6 GHz", m.Skip24) { Size = new Size(w, Dp(44)) };
         skip.Changed += _a.SetSkip24;
         Add(skip, 0, 0);
         var auto = new ToggleRow("Start with Windows", "", m.Autostart) { Size = new Size(w, Dp(36)) };

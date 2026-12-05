@@ -18,24 +18,46 @@ public sealed class Settings
     public string TestUrl { get; set; } = "https://speed.cloudflare.com/__down?bytes=25000000";
     public int TestSeconds { get; set; } = 6;
     public int TestStreams { get; set; } = 4;
-    /// <summary>Friendly names keyed by BSSID.</summary>
+    /// <summary>Custom device names keyed by device key (first 5 octets of the radio MAC).</summary>
     public Dictionary<string, string> Names { get; set; } = new();
-    /// <summary>Last measured speed per BSSID (Mbps), for display.</summary>
+    /// <summary>Device keys in the order they were first seen (drives the stable numbering).</summary>
+    public List<string> DeviceOrder { get; set; } = new();
+    /// <summary>Last measured speed per radio BSSID (Mbps), for display.</summary>
     public Dictionary<string, double> LastMbps { get; set; } = new();
     public DateTime? LastTest { get; set; }
 
-    /// <summary>Stable number per node (1, 2, …), assigned the first time a BSSID is seen.</summary>
-    public Dictionary<string, int> Numbers { get; set; } = new();
+    /// <summary>Device key of the main router (detected at runtime from the gateway MAC).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string? MainKey { get; set; }
 
-    public string NameOf(string bssid) => Names.TryGetValue(bssid, out var n) ? n : $"Node {NumberOf(bssid)}";
+    /// <summary>Radios of one mesh device have consecutive MACs: group them by the first 5 octets.</summary>
+    public static string DeviceKey(string bssid) => bssid.Length >= 14 ? bssid[..14] : bssid;
 
-    public int NumberOf(string bssid)
+    /// <summary>Main router first, then satellites in first-seen order.</summary>
+    List<string> OrderedDevices()
     {
-        if (Numbers.TryGetValue(bssid, out var n)) return n;
-        Numbers[bssid] = n = Numbers.Count == 0 ? 1 : Numbers.Values.Max() + 1;
-        Save();
-        return n;
+        var list = DeviceOrder.Where(k => k != MainKey).ToList();
+        if (MainKey != null && DeviceOrder.Contains(MainKey)) list.Insert(0, MainKey);
+        return list;
     }
+
+    void Track(string key)
+    {
+        if (DeviceOrder.Contains(key)) return;
+        DeviceOrder.Add(key);
+        Save();
+    }
+
+    public int DeviceNumber(string key) { Track(key); return OrderedDevices().IndexOf(key) + 1; }
+
+    public string DefaultName(string key)
+    {
+        Track(key);
+        if (key == MainKey) return "Main router";
+        int n = OrderedDevices().Where(k => k != MainKey).ToList().IndexOf(key) + 1;
+        return $"Satellite {n}";
+    }
+
+    public string DeviceName(string key) => Names.TryGetValue(key, out var n) ? n : DefaultName(key);
 
     // ---- persistence ----
     public static string Dir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MeshPilot");
@@ -44,7 +66,15 @@ public sealed class Settings
 
     public static Settings Load()
     {
-        try { if (File.Exists(FilePath)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var st = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new();
+                foreach (var k in st.Names.Keys.Where(k => k.Length > 14).ToList()) st.Names.Remove(k);   // v0.1 per-radio names
+                return st;
+            }
+        }
         catch (Exception ex) { Log.Write($"settings unreadable, using defaults: {ex.Message}"); }
         return new();
     }

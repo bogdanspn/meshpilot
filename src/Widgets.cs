@@ -124,80 +124,123 @@ public sealed class Caption : Widget
         DrawStr(g, base.Text, F(8.25f, FontStyle.Bold), T.SubText, new Rectangle(Dp(2), 0, Width, Height), TextFormatFlags.Left | TextFormatFlags.Bottom);
 }
 
-/// <summary>One mesh node as a card: numbered dot, name (renamed inline), details, icon actions.</summary>
-public sealed class NodeCard : Widget
+/// <summary>
+/// One mesh device as a card: numbered dot and name (renamed inline), then one row per radio
+/// (band, channel, signal, measured speed) with test, connect and pin actions.
+/// </summary>
+public sealed class DeviceCard : Widget
 {
-    public string Title = "", Sub = "";
-    public int Number;
-    public bool Current, Pinned, Busy, Testing;
-    public override bool Spinning => Testing;
+    readonly DeviceVm _d;
+    readonly bool _busy;
+    public override bool Spinning => _d.Radios.Any(r => r.Testing);
     public bool Editing => _edit != null;
-    public event Action? ConnectClicked, PinClicked;
-    public event Action<string>? Renamed;
+    public event Action<string>? ConnectClicked, PinClicked, TestClicked, Renamed;
 
     TextBox? _edit;
     readonly ToolTip _tip = new();
     string? _tipShown;
 
-    // right-to-left: pin, connect/connected, rename
-    Rectangle PinBtn => new(Width - Dp(38), (Height - Dp(30)) / 2, Dp(30), Dp(30));
-    Rectangle WifiBtn => new(Width - Dp(70), (Height - Dp(30)) / 2, Dp(30), Dp(30));
-    Rectangle EditBtn => new(Width - Dp(102), (Height - Dp(30)) / 2, Dp(30), Dp(30));
+    public DeviceCard(DeviceVm d, bool busy) { _d = d; _busy = busy; }
+
+    int HeaderH => Dp(40);
+    int RowH => Dp(30);
+    public int PreferredHeight => HeaderH + _d.Radios.Count * RowH + Dp(8);
     int TextLeft => Dp(50);
-    Rectangle TitleRect => new(TextLeft, Dp(7), EditBtn.Left - Dp(6) - TextLeft, Dp(22));
+    Rectangle EditBtn => new(Width - Dp(38), Dp(6), Dp(30), Dp(30));
+    Rectangle TitleRect => new(TextLeft, Dp(10), EditBtn.Left - Dp(8) - TextLeft, Dp(22));
+    Rectangle Row(int i) => new(0, HeaderH + i * RowH, Width, RowH);
+    Rectangle Btn(int i, int slot) { var r = Row(i); return new(Width - Dp(38) - slot * Dp(32), r.Top + (RowH - Dp(28)) / 2, Dp(28), Dp(28)); }
+    // slots right to left: 0 pin, 1 connect, 2 test
 
     protected override void Draw(Graphics g)
     {
-        var card = new Rectangle(0, 0, Width, Height);
-        FillRound(g, card, Dp(6), Hot || Editing ? T.CardHover : T.Card, Current ? Theme.Mix(T.Border, T.Accent, 0.55) : T.Border);
+        FillRound(g, new Rectangle(0, 0, Width, Height), Dp(6), Hot || Editing ? T.CardHover : T.Card,
+                  _d.Current ? Theme.Mix(T.Border, T.Accent, 0.55) : T.Border);
 
-        // numbered node dot (spinner while this node is being speed-tested)
-        var dot = new Rectangle(Dp(12), (Height - Dp(26)) / 2, Dp(26), Dp(26));
-        if (Testing) DrawSpinner(g, dot, T.Accent, 2.5f);
-        else
-        {
-            var c = Current ? TrayIcons.ColorOf(IconState.Pinned) : T.Dark ? Color.FromArgb(92, 92, 92) : Color.FromArgb(138, 138, 138);
-            using (var b = new SolidBrush(c)) g.FillEllipse(b, dot);
-            DrawStr(g, Number.ToString(), F(9.5f, FontStyle.Bold), Color.White, dot, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
+        // numbered dot (green when you're connected to any radio of this device)
+        var dot = new Rectangle(Dp(12), Dp(9), Dp(26), Dp(26));
+        var dc = _d.Current ? TrayIcons.ColorOf(IconState.Pinned) : T.Dark ? Color.FromArgb(92, 92, 92) : Color.FromArgb(138, 138, 138);
+        using (var b = new SolidBrush(dc)) g.FillEllipse(b, dot);
+        DrawStr(g, _d.Number.ToString(), F(9.5f, FontStyle.Bold), Color.White, dot, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
         var tr = TitleRect;
         if (Editing)
-        {   // Win11 text field: subtle fill + accent underline
+        {
             FillRound(g, new Rectangle(tr.Left - Dp(4), tr.Top - Dp(1), tr.Width + Dp(8), tr.Height), Dp(4), T.Dark ? Color.FromArgb(30, 30, 30) : Color.White, T.Border);
             using var pen = new Pen(T.Accent, Dp(2));
             g.DrawLine(pen, tr.Left - Dp(3), tr.Bottom - Dp(1), tr.Right + Dp(3), tr.Bottom - Dp(1));
         }
-        else DrawStr(g, Title, F(9.75f, FontStyle.Bold), T.Text, tr);
-        DrawStr(g, Testing ? "Testing speed…" : Sub, F(8.75f), T.SubText, new Rectangle(TextLeft, Dp(29), tr.Width, Dp(18)));
+        else DrawStr(g, _d.Name, F(9.75f, FontStyle.Bold), T.Text, tr);
+        if (Hot && !Editing) Icon(g, EditBtn, Glyph.Edit, EditBtn.Contains(Mouse) ? T.Text : T.SubText);
 
-        // connect / connected
-        if (Current) Icon(g, WifiBtn, Glyph.Wifi, TrayIcons.ColorOf(IconState.Pinned), hover: false);
-        else if (Hot && !Busy) Icon(g, WifiBtn, Glyph.Wifi, WifiBtn.Contains(Mouse) ? T.Accent : T.SubText, hover: true);
-        if (Hot && !Editing) Icon(g, EditBtn, Glyph.Edit, EditBtn.Contains(Mouse) ? T.Text : T.SubText, hover: true);
-        if (Pinned)
-        {   // filled head + outline so the needle line shows
-            Icon(g, PinBtn, Glyph.PinFilled, T.Accent, hover: true);
-            DrawStr(g, Glyph.Pin, F(10.5f, family: Theme.GlyphFont), T.Accent, PinBtn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        for (int i = 0; i < _d.Radios.Count; i++)
+        {
+            var r = _d.Radios[i];
+            var row = Row(i);
+            bool rowHot = Hot && row.Contains(Mouse);
+            if (i > 0) using (var sep = new Pen(T.Border)) g.DrawLine(sep, TextLeft, row.Top, Width - Dp(10), row.Top);
+
+            string speed = r.Testing ? "testing…" : r.Mbps is double m ? $"{m:0} Mbps" : r.Weak ? "weak signal" : "not tested";
+            var fg = r.Current ? T.Text : T.SubText;
+            // columns: band + channel, signal, speed (speed may use the test-button space until the row is hovered)
+            int colSig = TextLeft + Dp(80), colSpeed = colSig + Dp(38);
+            int speedRight = (rowHot && !_busy) || r.Testing ? Btn(i, 2).Left - Dp(4) : Btn(i, 1).Left - Dp(4);
+            DrawStr(g, $"{r.Band} ch{r.Channel}", F(8.75f, r.Current ? FontStyle.Bold : FontStyle.Regular), fg, new Rectangle(TextLeft, row.Top, colSig - TextLeft - Dp(4), row.Height));
+            DrawStr(g, $"{r.Quality}%", F(8.75f), fg, new Rectangle(colSig, row.Top, Dp(36), row.Height));
+            DrawStr(g, speed, F(8.75f), fg, new Rectangle(colSpeed, row.Top, speedRight - colSpeed, row.Height));
+
+            // test
+            if (r.Testing) DrawSpinner(g, Rectangle.Inflate(Btn(i, 2), -Dp(6), -Dp(6)), T.Accent);
+            else if (rowHot && !_busy) Icon(g, Btn(i, 2), Glyph.Speed, Btn(i, 2).Contains(Mouse) ? T.Text : T.SubText);
+            // connect / connected
+            if (r.Current) Icon(g, Btn(i, 1), Glyph.Wifi, TrayIcons.ColorOf(IconState.Pinned), hover: false);
+            else if (rowHot && !_busy) Icon(g, Btn(i, 1), Glyph.Wifi, Btn(i, 1).Contains(Mouse) ? T.Accent : T.SubText);
+            // pin
+            if (r.Pinned)
+            {
+                Icon(g, Btn(i, 0), Glyph.PinFilled, T.Accent);
+                DrawStr(g, Glyph.Pin, F(10.5f, family: Theme.GlyphFont), T.Accent, Btn(i, 0), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+            else if (rowHot || Hot) Icon(g, Btn(i, 0), Glyph.Pin, Btn(i, 0).Contains(Mouse) ? T.Text : T.SubText);
         }
-        else Icon(g, PinBtn, Glyph.Pin, PinBtn.Contains(Mouse) && Hot ? T.Text : T.SubText, hover: true);
     }
 
-    void Icon(Graphics g, Rectangle b, string glyph, Color c, bool hover)
+    void Icon(Graphics g, Rectangle b, string glyph, Color c, bool hover = true)
     {
         if (hover && Hot && b.Contains(Mouse)) FillRound(g, b, Dp(4), T.Dark ? Color.FromArgb(62, 62, 62) : Color.FromArgb(234, 234, 234));
         DrawStr(g, glyph, F(10.5f, family: Theme.GlyphFont), c, b, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
+    (int row, int slot) HitButton(Point p)
+    {
+        for (int i = 0; i < _d.Radios.Count; i++)
+            for (int s = 0; s < 3; s++)
+                if (Btn(i, s).Contains(p)) return (i, s);
+        return (-1, -1);
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        string? tip = PinBtn.Contains(e.Location) ? (Pinned ? "Unpin" : "Pin this node")
-                    : EditBtn.Contains(e.Location) && !Editing ? "Rename"
-                    : WifiBtn.Contains(e.Location) ? (Current ? "Connected" : Busy ? null : "Connect") : null;
+        string? tip = null;
+        if (EditBtn.Contains(e.Location) && !Editing) tip = "Rename";
+        else
+        {
+            var (i, s) = HitButton(e.Location);
+            if (i >= 0)
+            {
+                var r = _d.Radios[i];
+                tip = s switch
+                {
+                    0 => r.Pinned ? "Unpin" : "Pin this radio",
+                    1 => r.Current ? "Connected" : _busy ? null : "Connect",
+                    _ => _busy ? null : "Test speed of this radio",
+                };
+            }
+        }
         if (tip == _tipShown) return;
         _tipShown = tip;
-        if (tip != null) _tip.Show(tip, this, e.X, -Dp(26), 1500); else _tip.Hide(this);
+        if (tip != null) _tip.Show(tip, this, e.X, e.Y - Dp(30), 1500); else _tip.Hide(this);
     }
 
     protected override void OnMouseLeave(EventArgs e) { _tip.Hide(this); _tipShown = null; base.OnMouseLeave(e); }
@@ -206,23 +249,26 @@ public sealed class NodeCard : Widget
     {
         base.OnMouseClick(e);
         if (Editing) return;
-        if (e.Button == MouseButtons.Right || EditBtn.Contains(e.Location)) BeginRename();
-        else if (PinBtn.Contains(e.Location)) { if (!Busy) PinClicked?.Invoke(); }
-        else if (!Current && !Busy && WifiBtn.Contains(e.Location)) ConnectClicked?.Invoke();
+        if (e.Button == MouseButtons.Right || EditBtn.Contains(e.Location)) { BeginRename(); return; }
+        var (i, s) = HitButton(e.Location);
+        if (i < 0 || _busy) return;
+        var r = _d.Radios[i];
+        if (s == 0) PinClicked?.Invoke(r.Bssid);
+        else if (s == 1 && !r.Current) ConnectClicked?.Invoke(r.Bssid);
+        else if (s == 2) TestClicked?.Invoke(r.Bssid);
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e) { base.OnMouseDoubleClick(e); if (TitleRect.Contains(e.Location)) BeginRename(); }
 
-    /// <summary>Turns the title into an inline text field. Enter saves, Esc cancels, clicking away saves.</summary>
+    /// <summary>Turns the name into an inline text field. Enter saves, Esc cancels, clicking away saves.</summary>
     public void BeginRename()
     {
         if (Editing) return;
         _tip.Hide(this);
         var tr = TitleRect;
-        var f = F(9.75f, FontStyle.Bold);
         _edit = new TextBox
         {
-            BorderStyle = BorderStyle.None, Font = f, Text = Title,
+            BorderStyle = BorderStyle.None, Font = F(9.75f, FontStyle.Bold), Text = _d.Name,
             BackColor = T.Dark ? Color.FromArgb(30, 30, 30) : Color.White, ForeColor = T.Text,
         };
         _edit.Bounds = new Rectangle(tr.Left, tr.Top + (tr.Height - _edit.PreferredHeight) / 2, tr.Width, _edit.PreferredHeight);
@@ -235,12 +281,9 @@ public sealed class NodeCard : Widget
             var box = _edit; _edit = null;
             Controls.Remove(box); box.Dispose();
             Invalidate();
-            if (save && text != Title) Renamed?.Invoke(text);
+            if (save && text != _d.Name) Renamed?.Invoke(text);
         }
-        _edit.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode is Keys.Enter or Keys.Escape) { e.SuppressKeyPress = true; Finish(e.KeyCode == Keys.Enter); }
-        };
+        _edit.KeyDown += (_, e) => { if (e.KeyCode is Keys.Enter or Keys.Escape) { e.SuppressKeyPress = true; Finish(e.KeyCode == Keys.Enter); } };
         _edit.LostFocus += (_, _) => Finish(true);
         Controls.Add(_edit);
         Invalidate();
