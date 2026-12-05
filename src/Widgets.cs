@@ -42,7 +42,8 @@ public abstract class Widget : Control
     public void SimulateHover(Point p) { Hot = true; Mouse = p; Invalidate(); }
 
     protected override void OnMouseEnter(EventArgs e) { Hot = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { Hot = false; Pressed = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseLeave(EventArgs e) { Hot = false; Pressed = false; Tips.HideFor(this); Invalidate(); base.OnMouseLeave(e); }
+    protected override void Dispose(bool disposing) { Tips.HideFor(this); base.Dispose(disposing); }
     protected override void OnMouseMove(MouseEventArgs e) { Mouse = e.Location; Invalidate(); base.OnMouseMove(e); }
     protected override void OnMouseDown(MouseEventArgs e) { Pressed = true; Invalidate(); base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { Pressed = false; Invalidate(); base.OnMouseUp(e); }
@@ -79,6 +80,33 @@ public abstract class Widget : Control
             x += w + gap;
         }
     }
+}
+
+/// <summary>
+/// One shared tooltip for the whole flyout. A per-widget ToolTip window can outlive its widget
+/// (flyout hidden or rebuilt) and get stuck on screen, so everything goes through here.
+/// </summary>
+public static class Tips
+{
+    static ToolTip? _t;
+    static Control? _owner;
+
+    public static void Show(Control owner, string text, int x, int y)
+    {
+        Hide();
+        _t ??= new ToolTip { UseAnimation = false, UseFading = false };
+        _owner = owner;
+        _t.Show(text, owner, x, y, 2000);
+    }
+
+    public static void Hide()
+    {
+        if (_t != null && _owner != null && !_owner.IsDisposed && _owner.IsHandleCreated) _t.Hide(_owner);
+        _owner = null;
+    }
+
+    /// <summary>Hide only if this control currently owns the tooltip.</summary>
+    public static void HideFor(Control c) { if (_owner == c) Hide(); }
 }
 
 public static class Fonts
@@ -140,7 +168,6 @@ public sealed class DeviceCard : Widget
     public event Action<string>? ConnectClicked, PinClicked, TestClicked, Renamed;
 
     TextBox? _edit;
-    readonly ToolTip _tip = new();
     string? _tipShown;
 
     public DeviceCard(DeviceVm d, bool busy) { _d = d; _busy = busy; }
@@ -244,10 +271,10 @@ public sealed class DeviceCard : Widget
         }
         if (tip == _tipShown) return;
         _tipShown = tip;
-        if (tip != null) _tip.Show(tip, this, e.X, e.Y - Dp(30), 1500); else _tip.Hide(this);
+        if (tip != null) Tips.Show(this, tip, e.X, e.Y - Dp(30)); else Tips.HideFor(this);
     }
 
-    protected override void OnMouseLeave(EventArgs e) { _tip.Hide(this); _tipShown = null; base.OnMouseLeave(e); }
+    protected override void OnMouseLeave(EventArgs e) { Tips.HideFor(this); _tipShown = null; base.OnMouseLeave(e); }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
@@ -268,7 +295,7 @@ public sealed class DeviceCard : Widget
     public void BeginRename()
     {
         if (Editing) return;
-        _tip.Hide(this);
+        Tips.HideFor(this);
         var tr = TitleRect;
         _edit = new TextBox
         {
@@ -367,8 +394,9 @@ public sealed class Footer : Widget
 {
     public string Info = "";
     public readonly List<(string glyph, string tip, Action act)> Links = new();
-    readonly ToolTip _tip = new();
     int _lastHover = -1;
+
+    protected override void OnMouseLeave(EventArgs e) { _lastHover = -1; base.OnMouseLeave(e); }
 
     Rectangle LinkRect(int i) => new(Width - Dp(32) * (Links.Count - i) + Dp(4), (Height - Dp(30)) / 2, Dp(30), Dp(30));
 
@@ -387,12 +415,12 @@ public sealed class Footer : Widget
     {
         base.OnMouseMove(e);
         int i = Enumerable.Range(0, Links.Count).FirstOrDefault(i => LinkRect(i).Contains(e.Location), -1);
-        if (i != _lastHover) { _lastHover = i; if (i >= 0) _tip.Show(Links[i].tip, this, LinkRect(i).Left, -Dp(26), 1500); else _tip.Hide(this); }
+        if (i != _lastHover) { _lastHover = i; if (i >= 0) Tips.Show(this, Links[i].tip, LinkRect(i).Left, -Dp(26)); else Tips.HideFor(this); }
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        for (int i = 0; i < Links.Count; i++) if (LinkRect(i).Contains(e.Location)) { _tip.Hide(this); Links[i].act(); break; }
+        for (int i = 0; i < Links.Count; i++) if (LinkRect(i).Contains(e.Location)) { Tips.Hide(); Links[i].act(); break; }
         base.OnMouseClick(e);
     }
 }

@@ -80,7 +80,7 @@ public sealed class Flyout : Form
     bool IsEditing => _stack.Controls.OfType<DeviceCard>().Any(c => c.Editing);
     protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape && !IsEditing) HideFlyout(); base.OnKeyDown(e); }
 
-    public void HideFlyout() { if (Visible) { Hide(); HiddenAt = DateTime.Now; } }
+    public void HideFlyout() { Tips.Hide(); if (Visible) { Hide(); HiddenAt = DateTime.Now; } }
 
     public void ShowNear(Point anchor)
     {
@@ -106,6 +106,7 @@ public sealed class Flyout : Form
         if (IsEditing) return;                       // never rebuild under an open rename field
         if (!force && m.Key == _key) return;
         _key = m.Key;
+        Tips.Hide();
         int bottom = Bottom;
         SuspendLayout(); _stack.SuspendLayout();
         foreach (Control c in _stack.Controls) c.Dispose();

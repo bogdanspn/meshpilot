@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <AssemblyName>MeshPilot</AssemblyName>
     <RootNamespace>MeshPilot</RootNamespace>
-    <Version>0.2.3</Version>
+    <Version>0.2.4</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>../assets/meshpilot.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>
