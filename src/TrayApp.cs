@@ -16,7 +16,8 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     List<Bss> _nodes = new();
     Connection? _conn;
     string? _lastBssid;
-    bool _busy;
+    bool _busy, _scanning;
+    string? _testingBssid;
     DateTime _lastPinAttempt = DateTime.MinValue;
     CancellationTokenSource? _testCts;
 
@@ -80,11 +81,16 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
 
     async Task RefreshNodesAsync()
     {
-        if (_busy) return;
-        _wlan.Scan();
-        await Task.Delay(4000);
-        _nodes = Visible(_wlan.GetBssList());
+        if (_busy || _scanning) return;
+        _scanning = true;
         UpdateIcon();
+        try
+        {
+            _wlan.Scan();
+            await Task.Delay(4000);
+            _nodes = Visible(_wlan.GetBssList());
+        }
+        finally { _scanning = false; UpdateIcon(); }
     }
 
     /// <summary>Access points broadcasting the SSID we're on (or pinned to), de-duplicated, strongest first.</summary>
@@ -93,7 +99,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         var ssid = _conn?.Ssid ?? _s.PinnedSsid;
         return all.Where(b => b.Ssid == ssid && !(_s.SkipTwoPointFour && b.Band == "2.4 GHz"))
                   .GroupBy(b => b.Bssid).Select(g => g.OrderByDescending(x => x.Quality).First())
-                  .OrderByDescending(b => b.Quality).ToList();
+                  .OrderBy(b => _s.NumberOf(b.Bssid)).ToList();
     }
 
     // ---------- keep pinned ----------
@@ -145,7 +151,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         var results = new Dictionary<Bss, double>();
         try
         {
-            SetIcon(IconState.Busy, 100, "MeshPilot — scanning…");
+            SetIcon(IconState.Busy, 100, "Scanning for nodes…");
             _wlan.Scan();
             await Task.Delay(4000, ct);
             var cands = Visible(_wlan.GetBssList()).Where(b => b.Quality >= _s.MinSignal).ToList();
@@ -158,6 +164,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
             {
                 var c = cands[i];
                 var name = _s.NameOf(c.Bssid);
+                _testingBssid = c.Bssid;
                 SetIcon(IconState.Busy, c.Quality, $"Testing {name} ({i + 1}/{cands.Count})…");
                 if (!await SwitchAndWaitAsync(profile, c.Bssid, ct)) { Log.Write($"  {name}: could not connect, skipped"); continue; }
                 var r = await SpeedProbe.RunAsync(_s.TestUrl, _s.TestSeconds, _s.TestStreams, ct);
@@ -182,6 +189,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         finally
         {
             _busy = false;
+            _testingBssid = null;
             _lastPinAttempt = DateTime.Now;
             _testCts = null;
             Poll();
@@ -229,11 +237,11 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         string status = c == null ? "Not connected" : _s.NameOf(c.Bssid);
         string detail = c == null ? "Waiting for Wi-Fi…"
                       : $"{(cur != null ? $"{cur.Band} ch{cur.Channel}  ·  {cur.Rssi} dBm  ·  " : "")}link {c.RxMbps} Mbps";
-        var nodes = _nodes.Select(n => new NodeVm(n.Bssid, _s.NameOf(n.Bssid),
+        var nodes = _nodes.Select(n => new NodeVm(n.Bssid, _s.NumberOf(n.Bssid), _s.NameOf(n.Bssid),
                         $"{n.Quality}%  ·  {n.Band} ch{n.Channel}" + (_s.LastMbps.TryGetValue(n.Bssid, out var m) ? $"  ·  {m:0} Mbps" : ""),
-                        n.Bssid == c?.Bssid, n.Bssid == _s.PinnedBssid, TrayIcons.Level(n.Quality))).ToList();
+                        n.Bssid == c?.Bssid, n.Bssid == _s.PinnedBssid, n.Bssid == _testingBssid)).ToList();
         string info = _s.LastTest is DateTime t ? $"Last speed test {t:ddd HH:mm}" : "No speed test yet";
-        return new FlyoutModel(status, detail, c?.Ssid ?? _s.PinnedSsid ?? "", state, TrayIcons.Level(c?.Quality ?? 0), nodes, _busy, _busyText,
+        return new FlyoutModel(status, detail, c?.Ssid ?? _s.PinnedSsid ?? "", state, TrayIcons.Level(c?.Quality ?? 0), _scanning, nodes, _busy, _busyText,
                                _s.KeepPinned, _s.PinnedBssid != null, _s.SkipTwoPointFour, AutostartEnabled, info);
     }
 

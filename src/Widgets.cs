@@ -17,7 +17,21 @@ public abstract class Widget : Control
         Cursor = Cursors.Default;
     }
 
+    /// <summary>True while this widget shows an animated spinner (the flyout drives the redraws).</summary>
+    public virtual bool Spinning => false;
+
     protected int Dp(float v) => (int)Math.Round(v * DeviceDpi / 96f);
+
+    /// <summary>Windows 11-style progress ring: a rotating arc whose length breathes.</summary>
+    protected void DrawSpinner(Graphics g, Rectangle r, Color c, float stroke = 2f)
+    {
+        long t = Environment.TickCount64;
+        float angle = t % 1000 / 1000f * 360f;
+        float sweep = 60 + 200 * (0.5f + 0.5f * MathF.Sin(t / 1600f * MathF.Tau));
+        using var pen = new Pen(c, Dp(stroke)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        var rr = Rectangle.Inflate(r, -Dp(stroke), -Dp(stroke));
+        g.DrawArc(pen, rr, angle, sweep);
+    }
     protected Font F(float pt, FontStyle st = FontStyle.Regular, string? family = null) => Fonts.Get(family ?? Theme.TextFont, pt, st);
 
     protected override void OnMouseEnter(EventArgs e) { Hot = true; Invalidate(); base.OnMouseEnter(e); }
@@ -57,14 +71,16 @@ public static class Fonts
     }
 }
 
-/// <summary>Header: app glyph, title, live status line and a refresh button.</summary>
+/// <summary>Header: app glyph, title, live status line and a refresh button (spinner while scanning).</summary>
 public sealed class Header : Widget
 {
     public string Status = "", Detail = "";
     public IconState State;
     public int Level;
+    public bool Scanning;
+    public override bool Spinning => Scanning;
     public event Action? RefreshClicked;
-    Rectangle Btn => new(Width - Dp(36), Dp(10), Dp(32), Dp(32));
+    Rectangle Btn => new(Width - Dp(32), Dp(10), Dp(32), Dp(32));
 
     protected override void Draw(Graphics g)
     {
@@ -72,14 +88,15 @@ public sealed class Header : Widget
         FillRound(g, tile, Dp(8), T.Card, T.Border);
         TrayIcons.DrawGlyph(g, RectangleF.Inflate(tile, -Dp(7), -Dp(7)), TrayIcons.ColorOf(State), Level, 2.4f);
         int x = Dp(48);
-        DrawStr(g, Status, F(11.5f, FontStyle.Bold, Theme.DisplayFont), T.Text, new Rectangle(x, Dp(6), Width - x - Dp(44), Dp(22)));
-        DrawStr(g, Detail, F(8.75f), T.SubText, new Rectangle(x, Dp(28), Width - x - Dp(44), Dp(18)));
+        DrawStr(g, Status, F(11.5f, FontStyle.Bold, Theme.DisplayFont), T.Text, new Rectangle(x, Dp(6), Width - x - Dp(40), Dp(22)));
+        DrawStr(g, Detail, F(8.75f), T.SubText, new Rectangle(x, Dp(28), Width - x - Dp(40), Dp(18)));
         var b = Btn;
+        if (Scanning) { DrawSpinner(g, Rectangle.Inflate(b, -Dp(7), -Dp(7)), T.Accent); return; }
         if (Hot && b.Contains(Mouse)) FillRound(g, b, Dp(6), T.CardHover);
         DrawStr(g, Glyph.Refresh, F(11, family: Theme.GlyphFont), T.SubText, b, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
-    protected override void OnMouseClick(MouseEventArgs e) { if (Btn.Contains(e.Location)) RefreshClicked?.Invoke(); base.OnMouseClick(e); }
+    protected override void OnMouseClick(MouseEventArgs e) { if (!Scanning && Btn.Contains(e.Location)) RefreshClicked?.Invoke(); base.OnMouseClick(e); }
 }
 
 /// <summary>Small upper-case section caption.</summary>
@@ -90,64 +107,76 @@ public sealed class Caption : Widget
         DrawStr(g, base.Text, F(8.25f, FontStyle.Bold), T.SubText, new Rectangle(Dp(2), 0, Width, Height), TextFormatFlags.Left | TextFormatFlags.Bottom);
 }
 
-/// <summary>One mesh node as a card: status dot, name, details, Connect + Pin + Rename actions.</summary>
+/// <summary>One mesh node as a card: numbered dot, name, details, Connect + Rename + Pin actions.</summary>
 public sealed class NodeCard : Widget
 {
     public string Title = "", Sub = "";
-    public bool Current, Pinned, Busy;
-    public int Level;
+    public int Number;
+    public bool Current, Pinned, Busy, Testing;
+    public override bool Spinning => Testing;
     public event Action? ConnectClicked, PinClicked, RenameClicked;
 
-    Rectangle PinBtn => new(Width - Dp(40), (Height - Dp(30)) / 2, Dp(30), Dp(30));
-    Rectangle EditBtn => new(Width - Dp(72), (Height - Dp(30)) / 2, Dp(30), Dp(30));
-    Rectangle ConnectBtn => new(Width - Dp(72) - Dp(84), (Height - Dp(28)) / 2, Dp(78), Dp(28));
+    Rectangle PinBtn => new(Width - Dp(38), (Height - Dp(30)) / 2, Dp(30), Dp(30));
+    Rectangle EditBtn => new(Width - Dp(70), (Height - Dp(30)) / 2, Dp(30), Dp(30));
+    Rectangle ConnectBtn => new(Width - Dp(70) - Dp(84), (Height - Dp(28)) / 2, Dp(78), Dp(28));
 
     protected override void Draw(Graphics g)
     {
         var card = new Rectangle(0, 0, Width, Height);
         FillRound(g, card, Dp(6), Hot ? T.CardHover : T.Card, Current ? Theme.Mix(T.Border, T.Accent, 0.55) : T.Border);
 
-        // node glyph: coloured when current
-        var gl = new Rectangle(Dp(12), (Height - Dp(22)) / 2, Dp(22), Dp(22));
-        TrayIcons.DrawGlyph(g, gl, Current ? TrayIcons.ColorOf(IconState.Pinned) : T.SubText, Level, 2.4f);
+        // numbered node dot (spinner while this node is being speed-tested)
+        var dot = new Rectangle(Dp(12), (Height - Dp(26)) / 2, Dp(26), Dp(26));
+        if (Testing) DrawSpinner(g, dot, T.Accent, 2.5f);
+        else
+        {
+            var c = Current ? TrayIcons.ColorOf(IconState.Pinned) : T.Dark ? Color.FromArgb(92, 92, 92) : Color.FromArgb(138, 138, 138);
+            using (var b = new SolidBrush(c)) g.FillEllipse(b, dot);
+            DrawStr(g, Number.ToString(), F(9.5f, FontStyle.Bold), Color.White, dot, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
 
-        int x = Dp(46), right = Hot && !Current && !Busy ? ConnectBtn.Left - Dp(6) : EditBtn.Left - Dp(4);
-        var title = Title + (Current ? "  ·  connected" : "");
+        int x = Dp(50), right = Hot && !Current && !Busy ? ConnectBtn.Left - Dp(6) : EditBtn.Left - Dp(4);
+        var title = Title + (Testing ? "  ·  testing…" : Current ? "  ·  connected" : "");
         DrawStr(g, title, F(9.75f, FontStyle.Bold), T.Text, new Rectangle(x, Dp(8), right - x, Dp(20)));
         DrawStr(g, Sub, F(8.75f), T.SubText, new Rectangle(x, Dp(28), right - x, Dp(18)));
 
         if (Hot && !Current && !Busy)
         {
             var cb = ConnectBtn;
-            bool h = cb.Contains(Mouse);
-            FillRound(g, cb, Dp(4), h ? T.AccentHover : T.Accent);
+            FillRound(g, cb, Dp(4), cb.Contains(Mouse) ? T.AccentHover : T.Accent);
             DrawStr(g, "Connect", F(8.75f, FontStyle.Bold), T.OnAccent, cb, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
-        IconBtn(g, EditBtn, Glyph.Edit, false, Hot);
-        IconBtn(g, PinBtn, Pinned ? Glyph.PinFilled : Glyph.Pin, Pinned, true);
+        if (Hot) IconBtn(g, EditBtn, Glyph.Edit, false);
+        IconBtn(g, PinBtn, Glyph.Pin, Pinned);
     }
 
-    void IconBtn(Graphics g, Rectangle b, string glyph, bool on, bool visible)
+    void IconBtn(Graphics g, Rectangle b, string glyph, bool on)
     {
-        if (!visible) return;
         if (Hot && b.Contains(Mouse)) FillRound(g, b, Dp(4), T.Dark ? Color.FromArgb(62, 62, 62) : Color.FromArgb(234, 234, 234));
-        DrawStr(g, glyph, F(on ? 11 : 10, family: Theme.GlyphFont), on ? T.Accent : T.SubText, b, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
+        if (on)   // filled pin head + outline glyph on top, so the needle line stays visible
+        {
+            DrawStr(g, Glyph.PinFilled, F(10.5f, family: Theme.GlyphFont), T.Accent, b, flags);
+            DrawStr(g, Glyph.Pin, F(10.5f, family: Theme.GlyphFont), T.Accent, b, flags);
+        }
+        else DrawStr(g, glyph, F(10.5f, family: Theme.GlyphFont), T.SubText, b, flags);
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Right || EditBtn.Contains(e.Location)) RenameClicked?.Invoke();
+        if (e.Button == MouseButtons.Right || (Hot && EditBtn.Contains(e.Location))) RenameClicked?.Invoke();
         else if (PinBtn.Contains(e.Location)) { if (!Busy) PinClicked?.Invoke(); }
         else if (!Current && !Busy && ConnectBtn.Contains(e.Location)) ConnectClicked?.Invoke();
         base.OnMouseClick(e);
     }
 }
 
-/// <summary>Rounded button; Primary = accent filled.</summary>
+/// <summary>Rounded button; Primary = accent filled. Busy = spinner + progress text + "Cancel".</summary>
 public sealed class Button2 : Widget
 {
-    public bool Primary;
+    public bool Primary, Busy;
     public string? Icon;
+    public override bool Spinning => Busy;
     public Button2(string text, bool primary, string? icon = null) { base.Text = text; Primary = primary; Icon = icon; }
 
     protected override void Draw(Graphics g)
@@ -157,6 +186,13 @@ public sealed class Button2 : Widget
         else FillRound(g, r, Dp(5), Hot ? T.CardHover : T.Card, T.Border);
         var fg = Primary ? T.OnAccent : T.Text;
         var f = F(9.5f, FontStyle.Bold);
+        if (Busy)
+        {
+            DrawSpinner(g, new Rectangle(Dp(12), (Height - Dp(18)) / 2, Dp(18), Dp(18)), T.Accent);
+            DrawStr(g, base.Text, F(9.5f), fg, new Rectangle(Dp(40), 0, Width - Dp(120), Height));
+            DrawStr(g, "Cancel", f, T.Accent, new Rectangle(Width - Dp(80), 0, Dp(68), Height), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            return;
+        }
         var textW = TextRenderer.MeasureText(g, base.Text, f, Size.Empty, TextFormatFlags.NoPadding).Width;
         int gw = Icon != null ? Dp(24) : 0, x = (Width - textW - gw) / 2;
         if (Icon != null) DrawStr(g, Icon, F(10.5f, family: Theme.GlyphFont), fg, new Rectangle(x, 0, Dp(20), Height), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
@@ -164,21 +200,25 @@ public sealed class Button2 : Widget
     }
 }
 
-/// <summary>Label + Windows 11 toggle switch.</summary>
+/// <summary>Label + hint on the left (aligned with captions), Windows 11 toggle switch on the right.</summary>
 public sealed class ToggleRow : Widget
 {
     public bool On;
     public string Hint;
     public event Action<bool>? Changed;
-    public ToggleRow(string label, string hint, bool on) { base.Text = label; Hint = hint; On = on; }
+    public ToggleRow(string label, string hint, bool on) { base.Text = label; Hint = hint; On = on; Cursor = Cursors.Hand; }
 
     protected override void Draw(Graphics g)
     {
-        if (Hot) FillRound(g, new Rectangle(0, 0, Width, Height), Dp(6), T.CardHover);
-        DrawStr(g, base.Text, F(9.5f), T.Text, new Rectangle(Dp(10), Dp(4), Width - Dp(70), Dp(20)));
-        if (Hint.Length > 0) DrawStr(g, Hint, F(8.25f), T.SubText, new Rectangle(Dp(10), Dp(22), Width - Dp(70), Dp(16)));
+        int x = Dp(2);
+        if (Hint.Length > 0)
+        {
+            DrawStr(g, base.Text, F(9.5f), T.Text, new Rectangle(x, Dp(3), Width - Dp(60), Dp(20)));
+            DrawStr(g, Hint, F(8.25f), T.SubText, new Rectangle(x, Dp(21), Width - Dp(60), Dp(16)));
+        }
+        else DrawStr(g, base.Text, F(9.5f), T.Text, new Rectangle(x, 0, Width - Dp(60), Height));
 
-        var sw = new Rectangle(Width - Dp(50), (Height - Dp(20)) / 2, Dp(40), Dp(20));
+        var sw = new Rectangle(Width - Dp(42), (Height - Dp(20)) / 2, Dp(40), Dp(20));
         int knob = Pressed ? Dp(14) : Hot ? Dp(14) : Dp(12);
         if (On)
         {
@@ -205,7 +245,7 @@ public sealed class Footer : Widget
     readonly ToolTip _tip = new();
     int _lastHover = -1;
 
-    Rectangle LinkRect(int i) => new(Width - Dp(32) * (Links.Count - i), (Height - Dp(30)) / 2, Dp(30), Dp(30));
+    Rectangle LinkRect(int i) => new(Width - Dp(32) * (Links.Count - i) + Dp(4), (Height - Dp(30)) / 2, Dp(30), Dp(30));
 
     protected override void Draw(Graphics g)
     {

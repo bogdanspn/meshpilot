@@ -2,14 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace MeshPilot;
 
-public sealed record NodeVm(string Bssid, string Name, string Sub, bool Current, bool Pinned, int Level);
+public sealed record NodeVm(string Bssid, int Number, string Name, string Sub, bool Current, bool Pinned, bool Testing);
 
-public sealed record FlyoutModel(string Status, string Detail, string Ssid, IconState State, int Level, IReadOnlyList<NodeVm> Nodes,
+public sealed record FlyoutModel(string Status, string Detail, string Ssid, IconState State, int Level, bool Scanning, IReadOnlyList<NodeVm> Nodes,
                                  bool Busy, string BusyText, bool KeepPinned, bool HasPin, bool Skip24, bool Autostart, string Info)
 {
     /// <summary>Cheap structural signature so the panel only rebuilds when something visible changed.</summary>
-    public string Key => string.Join("|", Status, Detail, Ssid, State, Level, Busy, BusyText, KeepPinned, HasPin, Skip24, Autostart, Info,
-                                     string.Join(";", Nodes.Select(n => $"{n.Bssid},{n.Name},{n.Sub},{n.Current},{n.Pinned},{n.Level}")));
+    public string Key => string.Join("|", Status, Detail, Ssid, State, Level, Scanning, Busy, BusyText, KeepPinned, HasPin, Skip24, Autostart, Info,
+                                     string.Join(";", Nodes.Select(n => $"{n.Bssid},{n.Number},{n.Name},{n.Sub},{n.Current},{n.Pinned},{n.Testing}")));
 }
 
 public interface IFlyoutActions
@@ -26,6 +26,7 @@ public sealed class Flyout : Form
     readonly IFlyoutActions _a;
     readonly FlowLayoutPanel _stack = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
     string _key = "";
+    readonly System.Windows.Forms.Timer _anim = new() { Interval = 33 };
     public DateTime HiddenAt { get; private set; }
     int W => Dp(380);
 
@@ -42,6 +43,13 @@ public sealed class Flyout : Form
         KeyPreview = true;
         Controls.Add(_stack);
         ApplyTheme();
+        // redraw only the widgets that are spinning, ~30 fps, and only while visible
+        _anim.Tick += (_, _) =>
+        {
+            bool any = false;
+            foreach (Control c in _stack.Controls) if (c is Widget w && w.Spinning) { w.Invalidate(); any = true; }
+            if (!any || !Visible) _anim.Stop();
+        };
     }
 
     int Dp(float v) => (int)Math.Round(v * DeviceDpi / 96f);
@@ -86,6 +94,7 @@ public sealed class Flyout : Form
         Location = new Point(x, y);
         Show();
         Activate();
+        if (_stack.Controls.OfType<Widget>().Any(x => x.Spinning)) _anim.Start();
         SetForegroundWindow(Handle);
     }
 
@@ -100,7 +109,7 @@ public sealed class Flyout : Form
         _stack.Controls.Clear();
         int w = W - Padding.Horizontal;
 
-        var head = new Header { Status = m.Status, Detail = m.Detail, State = m.State, Level = m.Level, Size = new Size(w, Dp(52)) };
+        var head = new Header { Status = m.Status, Detail = m.Detail, State = m.State, Level = m.Level, Scanning = m.Scanning, Size = new Size(w, Dp(52)) };
         head.RefreshClicked += _a.Rescan;
         Add(head, 0, 6);
 
@@ -108,23 +117,23 @@ public sealed class Flyout : Form
         if (m.Nodes.Count == 0) Add(new Caption("Scanning…") { Size = new Size(w, Dp(30)) }, 0, 4);
         foreach (var n in m.Nodes)
         {
-            var card = new NodeCard { Title = n.Name, Sub = n.Sub, Current = n.Current, Pinned = n.Pinned, Level = n.Level, Busy = m.Busy, Size = new Size(w, Dp(54)) };
+            var card = new NodeCard { Title = n.Name, Number = n.Number, Sub = n.Sub, Current = n.Current, Pinned = n.Pinned, Testing = n.Testing, Busy = m.Busy, Size = new Size(w, Dp(54)) };
             card.ConnectClicked += () => _a.Connect(n.Bssid);
             card.PinClicked += () => { if (n.Pinned) _a.Unpin(); else _a.Pin(n.Bssid); };
             card.RenameClicked += () => _a.Rename(n.Bssid);
             Add(card, 0, 6);
         }
 
-        Button2 action = m.Busy ? new Button2("Cancel  ·  " + m.BusyText, false, Glyph.Cancel) : new Button2("Find fastest node", true, Glyph.Speed);
+        Button2 action = m.Busy ? new Button2(m.BusyText, false) { Busy = true } : new Button2("Find fastest node", true, Glyph.Speed);
         action.Size = new Size(w, Dp(36));
         action.Click += (_, _) => { if (m.Busy) _a.CancelTest(); else _a.FindFastest(); };
         Add(action, 6, 10);
 
         Add(new Caption("BEHAVIOUR") { Size = new Size(w, Dp(20)) }, 0, 2);
-        var keep = new ToggleRow("Keep me on the pinned node", m.HasPin ? "Switch back when Windows roams away" : "Pin a node first", m.KeepPinned) { Size = new Size(w, Dp(42)) };
+        var keep = new ToggleRow("Keep me on the pinned node", m.HasPin ? "Switch back when Windows roams away" : "Pin a node first", m.KeepPinned) { Size = new Size(w, Dp(44)) };
         keep.Changed += _a.SetKeepPinned;
         Add(keep, 0, 0);
-        var skip = new ToggleRow("Skip 2.4 GHz nodes", "Only list and test 5 / 6 GHz", m.Skip24) { Size = new Size(w, Dp(42)) };
+        var skip = new ToggleRow("Skip 2.4 GHz nodes", "Only list and test 5 / 6 GHz", m.Skip24) { Size = new Size(w, Dp(44)) };
         skip.Changed += _a.SetSkip24;
         Add(skip, 0, 0);
         var auto = new ToggleRow("Start with Windows", "", m.Autostart) { Size = new Size(w, Dp(36)) };
@@ -138,6 +147,7 @@ public sealed class Flyout : Form
         Add(foot, 0, 0);
 
         _stack.ResumeLayout(); ResumeLayout(true);
+        if (_stack.Controls.OfType<Widget>().Any(x => x.Spinning)) _anim.Start();
         if (Visible) Top = bottom - Height;   // grow upwards from the taskbar
     }
 

@@ -24,7 +24,18 @@ public sealed class Settings
     public Dictionary<string, double> LastMbps { get; set; } = new();
     public DateTime? LastTest { get; set; }
 
-    public string NameOf(string bssid) => Names.TryGetValue(bssid, out var n) ? n : bssid;
+    /// <summary>Stable number per node (1, 2, …), assigned the first time a BSSID is seen.</summary>
+    public Dictionary<string, int> Numbers { get; set; } = new();
+
+    public string NameOf(string bssid) => Names.TryGetValue(bssid, out var n) ? n : $"Node {NumberOf(bssid)}";
+
+    public int NumberOf(string bssid)
+    {
+        if (Numbers.TryGetValue(bssid, out var n)) return n;
+        Numbers[bssid] = n = Numbers.Count == 0 ? 1 : Numbers.Values.Max() + 1;
+        Save();
+        return n;
+    }
 
     // ---- persistence ----
     public static string Dir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MeshPilot");

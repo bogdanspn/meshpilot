@@ -7,6 +7,7 @@ Mesh systems broadcast one network name from several access points, and Windows 
 <p align="center">
   <img src="docs/flyout-light.png" width="360" alt="MeshPilot flyout, light theme">
   <img src="docs/flyout-dark.png" width="360" alt="MeshPilot flyout, dark theme">
+  <img src="docs/flyout-busy.png" width="360" alt="MeshPilot flyout while speed-testing">
 </p>
 
 ## Features
