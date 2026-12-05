@@ -53,22 +53,22 @@ static class Program
         Widget.FrozenSpinner = true;
         var devices = new List<DeviceVm>
         {
-            new("aa:aa:aa:aa:01", 1, "Main router", true, new List<RadioVm>
+            new("aa:aa:aa:aa:01", 1, "Main node", true, new List<RadioVm>
             {
                 new("aa:aa:aa:aa:01:58", "5 GHz", 44, 81, 480, false, true, true, false),
                 new("aa:aa:aa:aa:01:54", "2.4 GHz", 1, 90, 96, false, false, false, false),
             }),
-            new("aa:aa:aa:aa:02", 2, "Satellite 1", false, new List<RadioVm>
+            new("aa:aa:aa:aa:02", 2, "Node 2", false, new List<RadioVm>
             {
                 new("aa:aa:aa:aa:02:bc", "5 GHz", 100, 83, 145, false, false, false, false),
                 new("aa:aa:aa:aa:02:b8", "2.4 GHz", 1, 82, null, false, false, false, false),
             }),
-            new("aa:aa:aa:aa:03", 3, "Satellite 2", false, new List<RadioVm>
+            new("aa:aa:aa:aa:03", 3, "Node 3", false, new List<RadioVm>
             {
                 new("aa:aa:aa:aa:03:6c", "2.4 GHz", 1, 38, null, true, false, false, false),
             }),
         };
-        var m = new FlyoutModel("Main router", "5 GHz ch44\t-64 dBm\tlink 735 Mbps", "HomeNet", IconState.Pinned, 3, false, devices,
+        var m = new FlyoutModel("Main node", "5 GHz ch44\t-64 dBm\tlink 735 Mbps", "HomeNet", IconState.Pinned, 3, false, devices,
                                 false, "", true, true, false, true, "Last speed test Fri 01:45");
         var busyDevices = new List<DeviceVm>
         {
@@ -76,14 +76,21 @@ static class Program
             devices[1] with { Current = true, Radios = new List<RadioVm> { devices[1].Radios[0] with { Current = true, Testing = true, Mbps = null }, devices[1].Radios[1] } },
             devices[2],
         };
-        var busy = m with { State = IconState.Busy, Devices = busyDevices, Busy = true, BusyText = "Testing Satellite 1 5 GHz (2/4)\u2026" };
-        foreach (var (dark, model, name) in new[] { (false, m, "flyout-light"), (true, m, "flyout-dark"), (true, busy, "flyout-busy"), (true, m, "flyout-rename") })
+        var busy = m with { State = IconState.Busy, Devices = busyDevices, Busy = true, BusyText = "Testing Node 2 5 GHz (2/4)\u2026" };
+        foreach (var (dark, model, name) in new[] { (false, m, "flyout-light"), (true, m, "flyout-dark"), (true, busy, "flyout-busy"), (true, m, "flyout-rename"), (false, m, "flyout-hover") })
         {
             Theme.Refresh(dark);
             using var f = new Flyout(new NoActions());
             f.Apply(model, force: true);
             f.Location = new Point(-20000, -20000);
             f.Show(); Application.DoEvents();
+            if (name == "flyout-hover")
+            {
+                var stack = f.Controls[0].Controls;
+                var c2 = stack.OfType<DeviceCard>().ElementAt(1); c2.SimulateHover(new Point(c2.Width / 2, c2.Height - 10));
+                var t1 = stack.OfType<ToggleRow>().First(); t1.SimulateHover(new Point(t1.Width - 20, t1.Height / 2));
+                Application.DoEvents();
+            }
             if (name == "flyout-rename") { f.Controls[0].Controls.OfType<DeviceCard>().Last().BeginRename(); Application.DoEvents(); }
             f.Refresh();
             using var bmp = new Bitmap(f.Width, f.Height);

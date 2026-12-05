@@ -42,7 +42,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         Log.Write($"MeshPilot started; pinned={_s.PinnedBssid ?? "none"} keepPinned={_s.KeepPinned}");
     }
 
-    /// <summary>"Satellite 1 2.4 GHz": device name plus band of the radio.</summary>
+    /// <summary>"Node 2 2.4 GHz": device name plus band of the radio.</summary>
     string Label(string bssid)
     {
         var name = _s.DeviceName(Settings.DeviceKey(bssid));

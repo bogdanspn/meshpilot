@@ -38,6 +38,9 @@ public abstract class Widget : Control
     }
     protected Font F(float pt, FontStyle st = FontStyle.Regular, string? family = null) => Fonts.Get(family ?? Theme.TextFont, pt, st);
 
+    /// <summary>Renders the hover state at a point without a real mouse (used by --preview).</summary>
+    public void SimulateHover(Point p) { Hot = true; Mouse = p; Invalidate(); }
+
     protected override void OnMouseEnter(EventArgs e) { Hot = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { Hot = false; Pressed = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseMove(MouseEventArgs e) { Mouse = e.Location; Invalidate(); base.OnMouseMove(e); }
@@ -109,7 +112,7 @@ public sealed class Header : Widget
         DrawStr(g, Detail, F(8.75f), T.SubText, new Rectangle(x, Dp(28), Width - x - Dp(40), Dp(18)));
         var b = Btn;
         if (Scanning) { DrawSpinner(g, Rectangle.Inflate(b, -Dp(7), -Dp(7)), T.Accent); return; }
-        if (Hot && b.Contains(Mouse)) FillRound(g, b, Dp(6), T.CardHover);
+        if (Hot && b.Contains(Mouse)) FillRound(g, b, Dp(6), T.Subtle);
         DrawStr(g, Glyph.Refresh, F(11, family: Theme.GlyphFont), T.SubText, b, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
@@ -154,8 +157,9 @@ public sealed class DeviceCard : Widget
 
     protected override void Draw(Graphics g)
     {
-        FillRound(g, new Rectangle(0, 0, Width, Height), Dp(6), Hot || Editing ? T.CardHover : T.Card,
-                  _d.Current ? Theme.Mix(T.Border, T.Accent, 0.55) : T.Border);
+        bool lit = Hot || Editing;
+        FillRound(g, new Rectangle(0, 0, Width, Height), Dp(6), lit ? T.CardHover : T.Card,
+                  _d.Current ? Theme.Mix(T.Border, T.Accent, lit ? 0.75 : 0.55) : lit ? T.BorderHover : T.Border);
 
         // numbered dot (green when you're connected to any radio of this device)
         var dot = new Rectangle(Dp(12), Dp(9), Dp(26), Dp(26));
@@ -304,7 +308,7 @@ public sealed class Button2 : Widget
     {
         var r = new Rectangle(0, 0, Width, Height);
         if (Primary) FillRound(g, r, Dp(5), Pressed ? T.Accent : Hot ? T.AccentHover : T.Accent);
-        else FillRound(g, r, Dp(5), Hot ? T.CardHover : T.Card, T.Border);
+        else FillRound(g, r, Dp(5), Hot ? T.CardHover : T.Card, Hot ? T.BorderHover : T.Border);
         var fg = Primary ? T.OnAccent : T.Text;
         var f = F(9.5f, FontStyle.Bold);
         if (Busy)
@@ -340,7 +344,7 @@ public sealed class ToggleRow : Widget
         else DrawStr(g, base.Text, F(9.5f), T.Text, new Rectangle(x, 0, Width - Dp(60), Height));
 
         var sw = new Rectangle(Width - Dp(42), (Height - Dp(20)) / 2, Dp(40), Dp(20));
-        int knob = Pressed ? Dp(14) : Hot ? Dp(14) : Dp(12);
+        int knob = Dp(12);
         if (On)
         {
             FillRound(g, sw, sw.Height / 2, Hot ? T.AccentHover : T.Accent);
@@ -374,7 +378,7 @@ public sealed class Footer : Widget
         for (int i = 0; i < Links.Count; i++)
         {
             var r = LinkRect(i);
-            if (Hot && r.Contains(Mouse)) FillRound(g, r, Dp(4), T.CardHover);
+            if (Hot && r.Contains(Mouse)) FillRound(g, r, Dp(4), T.Subtle);
             DrawStr(g, Links[i].glyph, F(10.5f, family: Theme.GlyphFont), T.SubText, r, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }

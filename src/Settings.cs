@@ -32,7 +32,7 @@ public sealed class Settings
     /// <summary>Radios of one mesh device have consecutive MACs: group them by the first 5 octets.</summary>
     public static string DeviceKey(string bssid) => bssid.Length >= 14 ? bssid[..14] : bssid;
 
-    /// <summary>Main router first, then satellites in first-seen order.</summary>
+    /// <summary>Main node first, then the other nodes in first-seen order.</summary>
     List<string> OrderedDevices()
     {
         var list = DeviceOrder.Where(k => k != MainKey).ToList();
@@ -52,9 +52,8 @@ public sealed class Settings
     public string DefaultName(string key)
     {
         Track(key);
-        if (key == MainKey) return "Main router";
-        int n = OrderedDevices().Where(k => k != MainKey).ToList().IndexOf(key) + 1;
-        return $"Satellite {n}";
+        // vendor-neutral: the node wired to the internet is the main node, the rest are numbered nodes
+        return key == MainKey ? "Main node" : $"Node {DeviceNumber(key)}";
     }
 
     public string DeviceName(string key) => Names.TryGetValue(key, out var n) ? n : DefaultName(key);

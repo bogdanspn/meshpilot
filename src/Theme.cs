@@ -3,7 +3,7 @@ using Microsoft.Win32;
 namespace MeshPilot;
 
 /// <summary>Windows 11-style palette that follows the system light/dark setting and accent colour.</summary>
-public sealed record Theme(bool Dark, Color Bg, Color Card, Color CardHover, Color Border, Color Text, Color SubText,
+public sealed record Theme(bool Dark, Color Bg, Color Card, Color CardHover, Color Border, Color BorderHover, Color Subtle, Color Text, Color SubText,
                            Color Accent, Color AccentHover, Color OnAccent, Color Track)
 {
     public static Theme Current { get; private set; } = Detect();
@@ -21,13 +21,13 @@ public sealed record Theme(bool Dark, Color Bg, Color Card, Color CardHover, Col
         {
             var a = Mix(accent, Color.White, 0.45);          // Win11 uses a lighter accent on dark surfaces
             return new Theme(true,
-                Bg: Color.FromArgb(32, 32, 32), Card: Color.FromArgb(43, 43, 43), CardHover: Color.FromArgb(52, 52, 52),
-                Border: Color.FromArgb(58, 58, 58), Text: Color.FromArgb(255, 255, 255), SubText: Color.FromArgb(160, 160, 160),
+                Bg: Color.FromArgb(32, 32, 32), Card: Color.FromArgb(43, 43, 43), CardHover: Color.FromArgb(50, 50, 50),
+                Border: Color.FromArgb(58, 58, 58), BorderHover: Color.FromArgb(78, 78, 78), Subtle: Color.FromArgb(55, 55, 55), Text: Color.FromArgb(255, 255, 255), SubText: Color.FromArgb(160, 160, 160),
                 Accent: a, AccentHover: Mix(a, Color.White, 0.12), OnAccent: Color.FromArgb(0, 0, 0), Track: Color.FromArgb(120, 120, 120));
         }
         return new Theme(false,
-            Bg: Color.FromArgb(243, 243, 243), Card: Color.FromArgb(251, 251, 251), CardHover: Color.FromArgb(246, 246, 246),
-            Border: Color.FromArgb(229, 229, 229), Text: Color.FromArgb(27, 27, 27), SubText: Color.FromArgb(96, 96, 96),
+            Bg: Color.FromArgb(243, 243, 243), Card: Color.FromArgb(251, 251, 251), CardHover: Color.FromArgb(255, 255, 255),
+            Border: Color.FromArgb(229, 229, 229), BorderHover: Color.FromArgb(206, 206, 206), Subtle: Color.FromArgb(232, 232, 232), Text: Color.FromArgb(27, 27, 27), SubText: Color.FromArgb(96, 96, 96),
             Accent: accent, AccentHover: Mix(accent, Color.Black, 0.1), OnAccent: Color.White, Track: Color.FromArgb(134, 134, 134));
     }
 

@@ -2,16 +2,16 @@
 
 A tiny Windows tray app that keeps your PC on the **fastest node of a mesh Wi-Fi network**.
 
-Mesh systems broadcast one network name from several access points, and Windows usually joins whichever one has the strongest signal. That isn't always the fastest: a satellite with a strong signal can be slow because of its wireless backhaul. MeshPilot scans the nodes, measures the real speed through each one, pins the fastest, and moves you back if Windows roams away.
+Mesh systems broadcast one network name from several access points, and Windows usually joins whichever one has the strongest signal. That isn't always the fastest: a secondary node with a strong signal can be slow because of its wireless backhaul. MeshPilot scans the nodes, measures the real speed through each one, pins the fastest, and moves you back if Windows roams away.
 
 <p align="center">
-  <img src="docs/meshpilot-0.2.0-light.png" width="49%" alt="MeshPilot flyout above the Windows 11 tray, light theme">
-  <img src="docs/meshpilot-0.2.0-dark.png" width="49%" alt="MeshPilot flyout during a speed test, dark theme">
+  <img src="docs/meshpilot-0.2.1-light.png" width="49%" alt="MeshPilot flyout above the Windows 11 tray, light theme">
+  <img src="docs/meshpilot-0.2.1-dark.png" width="49%" alt="MeshPilot flyout during a speed test, dark theme">
 </p>
 
 ## Features
 
-- **Snoop:** finds every mesh node that broadcasts your network and groups its radios (2.4, 5 and 6 GHz) on one card, with signal, channel and last measured speed per radio. Nodes are named automatically: the one that is your gateway becomes **Main router**, the rest **Satellite 1**, **Satellite 2** and so on. You can rename any of them.
+- **Snoop:** finds every mesh node that broadcasts your network and groups its radios (2.4, 5 and 6 GHz) on one card, with signal, channel and last measured speed per radio. Nodes are named automatically and vendor-neutrally: the one wired to your internet (your gateway) becomes **Main node**, the others **Node 2**, **Node 3** and so on, matching the number on each card. You can rename any of them.
 - **Speed test:** *Find fastest node* connects to each radio in turn, downloads for a few seconds over several streams, and pins the winner. You can also test a single radio from its row, and MeshPilot returns you to where you were.
 - **Pinning:** connect to and pin any radio with one click. If Windows roams to another node, MeshPilot switches back within a few seconds, but only when the pinned radio is visible with a usable signal, so it never leaves you offline.
 - **Tray icon at a glance:** the icon is a network-node glyph.
