@@ -77,7 +77,7 @@ static class Program
                 bool heroDark = name == "flyout-busy";
                 if (heroDark && !dark) continue;
                 using var hero = Hero(bmp, heroDark, f.DeviceDpi / 96f, model.State, model.Level);
-                hero.Save(Path.Combine(dir, heroDark ? "preview-dark.png" : "preview-light.png"));
+                hero.Save(Path.Combine(dir, heroDark ? "tray-dark.png" : "tray-light.png"));
             }
         }
         // icon strip: states x signal levels, at 64 px for inspection

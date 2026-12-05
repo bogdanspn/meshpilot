@@ -5,8 +5,8 @@ A tiny Windows tray app that keeps your PC on the **fastest node of a mesh Wi-Fi
 Mesh systems broadcast one network name from several access points, and Windows usually joins whichever one has the strongest signal. That isn't always the fastest: a satellite with a strong signal can be slow because of its wireless backhaul. MeshPilot scans the nodes, measures the real speed through each one, pins the fastest, and moves you back if Windows roams away.
 
 <p align="center">
-  <img src="docs/preview-light.png" width="440" alt="MeshPilot flyout, light theme">
-  <img src="docs/preview-dark.png" width="440" alt="MeshPilot flyout during a speed test, dark theme">
+  <img src="docs/tray-light.png" width="49%" alt="MeshPilot flyout above the Windows 11 tray, light theme">
+  <img src="docs/tray-dark.png" width="49%" alt="MeshPilot flyout during a speed test, dark theme">
 </p>
 
 ## Features
