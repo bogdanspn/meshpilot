@@ -24,6 +24,12 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     bool _busy, _scanning;
     string? _testingBssid;
     DateTime _lastPinAttempt = DateTime.MinValue;
+    // scan budget: reuse a recent scan where slightly old data is fine, back off while the pinned radio is missing
+    const int RetryMinMs = 120_000, RetryMaxMs = 30 * 60_000;
+    static readonly TimeSpan ScanReuse = TimeSpan.FromSeconds(30);
+    int _retryMs = RetryMinMs;
+    DateTime _lastScan = DateTime.MinValue;
+    List<Bss> _lastAll = new();
     CancellationTokenSource? _testCts;
 
     public TrayApp()
@@ -116,20 +122,32 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         if (_busy) { _busyText = tip; if (_fly.Visible) _fly.Apply(Model()); }
     }
 
-    async Task RefreshNodesAsync()
+    /// <summary>Scan (about 4 s), or reuse the last result if it's under 30 s old and a fresh one isn't required.</summary>
+    async Task<List<Bss>> ScanAsync(bool fresh, CancellationToken ct = default)
+    {
+        if (!fresh && DateTime.Now - _lastScan < ScanReuse) return _lastAll;
+        _wlan.Scan();
+        await Task.Delay(4000, ct);
+        _lastAll = _wlan.GetBssList();
+        _lastScan = DateTime.Now;
+        return _lastAll;
+    }
+
+    async Task RefreshNodesAsync(bool fresh = false)
     {
         if (_busy || _scanning) return;
-        _scanning = true;
-        UpdateIcon();
+        bool reuse = !fresh && DateTime.Now - _lastScan < ScanReuse;
+        if (!reuse) { _scanning = true; UpdateIcon(); }
         try
         {
-            _wlan.Scan();
-            await Task.Delay(4000);
+            var all = await ScanAsync(fresh);
             _s.MainKey = SpeedProbe.GatewayMac() is string gm ? Settings.DeviceKey(gm) : _s.MainKey;
-            _nodes = Visible(_wlan.GetBssList());
+            _nodes = Visible(all);
         }
         finally { _scanning = false; UpdateIcon(); }
     }
+
+    void ResetBackoff() { _retryMs = RetryMinMs; _retry.Stop(); }
 
     /// <summary>Access points broadcasting the SSID we're on (or pinned to), de-duplicated, strongest first.</summary>
     List<Bss> Visible(List<Bss> all)
@@ -144,22 +162,25 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
 
     async Task ReturnToPinnedAsync()
     {
-        if (_conn == null || _s.PinnedBssid == null || _conn.Bssid == _s.PinnedBssid) return;
+        if (_conn == null) return;
+        if (_s.PinnedBssid == null || _conn.Bssid == _s.PinnedBssid) { ResetBackoff(); return; }
         if (_s.PinnedSsid != null && _conn.Ssid != _s.PinnedSsid) return;           // different network: leave it alone
         if (DateTime.Now - _lastPinAttempt < TimeSpan.FromSeconds(45)) { _retry.Stop(); _retry.Interval = 46_000; _retry.Start(); return; }   // cooldown, never flap
         _lastPinAttempt = DateTime.Now;
 
-        _wlan.Scan();
-        await Task.Delay(4000);
-        _nodes = Visible(_wlan.GetBssList());
+        _nodes = Visible(await ScanAsync(fresh: false));
         var target = _nodes.FirstOrDefault(n => n.Bssid == _s.PinnedBssid);
         if (target == null || target.Quality < _s.MinSignal)
         {
-            Log.Write(target == null ? $"on {Label(_conn.Bssid)}; pinned radio not visible - staying" : $"on {Label(_conn.Bssid)}; pinned at {target.Quality}% < {_s.MinSignal}% - staying");
-            _retry.Stop(); _retry.Interval = 120_000; _retry.Start();   // look again in 2 minutes, not continuously
+            // look again later, backing off 2, 4, 8 ... up to 30 minutes while the pinned radio stays missing
+            _retry.Stop(); _retry.Interval = _retryMs; _retry.Start();
+            Log.Write((target == null ? $"on {Label(_conn.Bssid)}; pinned radio not visible" : $"on {Label(_conn.Bssid)}; pinned at {target.Quality}% < {_s.MinSignal}%")
+                      + $", staying; next check in {_retryMs / 60_000} min");
+            _retryMs = Math.Min(_retryMs * 2, RetryMaxMs);
             return;
         }
         int rc = _wlan.ConnectTo(_conn.Profile, target.Bssid);
+        ResetBackoff();
         Log.Write($"on {Label(_conn.Bssid)}; pinned visible at {target.Quality}% -> reconnecting (rc={rc})");
     }
 
@@ -176,6 +197,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         _s.PinnedBssid = n.Bssid;
         _s.PinnedSsid = n.Ssid;
         _s.Save();
+        ResetBackoff();
         Log.Write($"pinned {Label(n.Bssid)}");
         if (_conn?.Bssid != n.Bssid) Connect(n);
         UpdateIcon();
@@ -194,9 +216,7 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         try
         {
             SetIcon(IconState.Busy, 100, "Scanning\u2026");
-            _wlan.Scan();
-            await Task.Delay(4000, ct);
-            var cands = Visible(_wlan.GetBssList()).Where(b => b.Quality >= _s.MinSignal).ToList();
+            var cands = Visible(await ScanAsync(fresh: true, ct)).Where(b => b.Quality >= _s.MinSignal).ToList();
             if (cands.Count == 0) { Notify("No nodes found", $"Nothing above {_s.MinSignal}% signal."); return; }
             // test the node we're on first, so a single-node result costs no reconnect
             cands = cands.OrderByDescending(c => c.Bssid == _conn?.Bssid).ToList();
@@ -325,12 +345,12 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     // IFlyoutActions
     public void Connect(string bssid) { var n = _nodes.FirstOrDefault(x => x.Bssid == bssid); if (n != null) Connect(n); }
     public void Pin(string bssid) { var n = _nodes.FirstOrDefault(x => x.Bssid == bssid); if (n != null) Pin(n); }
-    public void Unpin() { _s.PinnedBssid = null; _s.Save(); Log.Write("unpinned"); UpdateIcon(); }
+    public void Unpin() { _s.PinnedBssid = null; _s.Save(); ResetBackoff(); Log.Write("unpinned"); UpdateIcon(); }
     public async void FindFastest() => await FindFastestAsync();
     public void CancelTest() => _testCts?.Cancel();
-    public async void Rescan() => await RefreshNodesAsync();
-    public void SetKeepPinned(bool on) { _s.KeepPinned = on; _s.Save(); UpdateIcon(); }
-    public void SetSkip24(bool on) { _s.SkipTwoPointFour = on; _s.Save(); _ = RefreshNodesAsync(); }
+    public async void Rescan() => await RefreshNodesAsync(fresh: true);
+    public void SetKeepPinned(bool on) { _s.KeepPinned = on; _s.Save(); ResetBackoff(); UpdateIcon(); }
+    public void SetSkip24(bool on) { _s.SkipTwoPointFour = on; _s.Save(); _nodes = Visible(_lastAll); UpdateIcon(); }
     public void SetAutostart(bool on) { if (on != AutostartEnabled) ToggleAutostart(); UpdateIcon(); }
     public void OpenLog() { _fly.HideFlyout(); Open(Log.FilePath); }
     public void OpenSettings() { _fly.HideFlyout(); _s.Save(); Open(Path.Combine(Settings.Dir, "settings.json")); }
