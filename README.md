@@ -20,19 +20,24 @@ Mesh systems broadcast one network name from several access points, and Windows 
 - **Windows 11 look:** a rounded flyout that follows your light/dark theme and accent colour.
 - **Small:** a ~300 KB single `.exe` with no admin rights and no background services. It uses the native Windows WLAN API.
 
-## Requirements
+## Download
 
-- Windows 10/11 with a Wi-Fi adapter
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
+Grab the latest exe from **[Releases](https://github.com/bogdanspn/meshpilot/releases/latest)**:
 
-## Build & install
+- `MeshPilot-x.y.z-win-x64.exe`: about 0.3 MB, needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
+- `MeshPilot-x.y.z-win-x64-standalone.exe`: about 47 MB, runs on any Windows 10/11 x64 with nothing to install
+
+There's no installer: put the exe anywhere (for example `%LOCALAPPDATA%\Programs\MeshPilot`) and run it. Turn on **Start with Windows** in the flyout to launch it at sign-in (HKCU Run key, no admin needed). The exe isn't code-signed yet, so SmartScreen may warn on first run: choose **More info**, then **Run anyway**.
+
+## Build from source
+
+Requires Windows 10/11 and the .NET 10 SDK.
 
 ```powershell
 dotnet publish src -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o publish
-# copy publish\MeshPilot.exe anywhere, e.g. %LOCALAPPDATA%\Programs\MeshPilot\, and run it
 ```
 
-Turn on **Start with Windows** in the flyout to launch it at sign-in (HKCU Run key, no admin needed).
+Releases are built by GitHub Actions: pushing a tag like `v0.2.0` publishes both exes with SHA-256 checksums.
 
 ## Usage
 

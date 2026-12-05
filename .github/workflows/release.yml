@@ -1,0 +1,76 @@
+name: Release
+
+# Push a version tag (for example v0.2.0) to build MeshPilot and publish a GitHub Release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version from tag
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          "VERSION=$v" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Build (small, needs .NET 10 Desktop Runtime)
+        shell: pwsh
+        run: >
+          dotnet publish src -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true -p:DebugType=none -p:Version=$env:VERSION -o out/small
+
+      - name: Build (standalone, no .NET needed)
+        shell: pwsh
+        run: >
+          dotnet publish src -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:Version=$env:VERSION -o out/standalone
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item out/small/MeshPilot.exe "dist/MeshPilot-$env:VERSION-win-x64.exe"
+          Copy-Item out/standalone/MeshPilot.exe "dist/MeshPilot-$env:VERSION-win-x64-standalone.exe"
+          Get-ChildItem dist | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Out-File dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Release notes
+        shell: pwsh
+        run: |
+          $prev = git describe --tags --abbrev=0 "${{ github.ref_name }}^" 2>$null
+          $range = if ($prev) { "$prev..${{ github.ref_name }}" } else { "${{ github.ref_name }}" }
+          $changes = git log $range --pretty=format:"- %s" --no-merges
+          @"
+          ## Download
+
+          | File | Size | Notes |
+          |---|---|---|
+          | ``MeshPilot-$env:VERSION-win-x64.exe`` | about 0.3 MB | Needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
+          | ``MeshPilot-$env:VERSION-win-x64-standalone.exe`` | about 47 MB | Runs on any Windows 10/11 x64, nothing to install |
+
+          No installer: put the exe anywhere (for example ``%LOCALAPPDATA%\Programs\MeshPilot``) and run it. Turn on **Start with Windows** in the flyout.
+          The exe isn't code-signed yet, so Windows SmartScreen may warn on first run: choose **More info**, then **Run anyway**.
+
+          ## Changes
+
+          $($changes -join "`n")
+          "@ -replace '(?m)^          ', '' | Out-File notes.md -Encoding utf8
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/* --title "MeshPilot ${{ github.ref_name }}" --notes-file notes.md
