@@ -65,11 +65,11 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     {
         if (_fly.Visible) _fly.Apply(Model());
         if (_busy) return;   // busy state owns the icon/tooltip
-        if (_conn == null) { SetIcon(IconState.Disconnected, 0, "MeshPilot — not connected"); return; }
+        if (_conn == null) { SetIcon(IconState.Disconnected, 0, "MeshPilot: not connected"); return; }
         var node = _nodes.FirstOrDefault(n => n.Bssid == _conn.Bssid);
         var state = _s.PinnedBssid == null || _conn.Bssid == _s.PinnedBssid ? IconState.Pinned : IconState.Other;
-        var band = node != null ? $" · {node.Band} ch{node.Channel}" : "";
-        SetIcon(state, _conn.Quality, $"{_s.NameOf(_conn.Bssid)}{band}\n{_conn.Quality}% · link {_conn.RxMbps} Mbps");
+        var band = node != null ? $"\n{node.Band}, channel {node.Channel}" : "";
+        SetIcon(state, _conn.Quality, $"{_s.NameOf(_conn.Bssid)}{band}\nSignal {_conn.Quality}%, link {_conn.RxMbps} Mbps");
     }
 
     void SetIcon(IconState st, int q, string tip)
@@ -180,9 +180,9 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
             _s.LastTest = DateTime.Now;
             _s.Save();
             await SwitchAndWaitAsync(profile, best.Bssid, ct);
-            var summary = string.Join("  ·  ", results.OrderByDescending(kv => kv.Value).Select(kv => $"{_s.NameOf(kv.Key.Bssid)} {kv.Value:0}"));
+            var summary = string.Join(", ", results.OrderByDescending(kv => kv.Value).Select(kv => $"{_s.NameOf(kv.Key.Bssid)} {kv.Value:0} Mbps"));
             Log.Write($"speed test done; pinned {_s.NameOf(best.Bssid)}");
-            Notify($"Pinned {_s.NameOf(best.Bssid)} — {results[best]:0} Mbps", summary + " Mbps");
+            Notify($"Pinned {_s.NameOf(best.Bssid)}: {results[best]:0} Mbps", summary);
         }
         catch (OperationCanceledException) { Log.Write("speed test cancelled"); }
         catch (Exception ex) { Log.Write($"speed test error: {ex.Message}"); Notify("Speed test error", ex.Message); }
@@ -236,9 +236,9 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
                   : _s.PinnedBssid == null || c.Bssid == _s.PinnedBssid ? IconState.Pinned : IconState.Other;
         string status = c == null ? "Not connected" : _s.NameOf(c.Bssid);
         string detail = c == null ? "Waiting for Wi-Fi…"
-                      : $"{(cur != null ? $"{cur.Band} ch{cur.Channel}  ·  {cur.Rssi} dBm  ·  " : "")}link {c.RxMbps} Mbps";
+                      : (cur != null ? $"{cur.Band} ch{cur.Channel}\t{cur.Rssi} dBm\t" : "") + $"link {c.RxMbps} Mbps";
         var nodes = _nodes.Select(n => new NodeVm(n.Bssid, _s.NumberOf(n.Bssid), _s.NameOf(n.Bssid),
-                        $"{n.Quality}%  ·  {n.Band} ch{n.Channel}" + (_s.LastMbps.TryGetValue(n.Bssid, out var m) ? $"  ·  {m:0} Mbps" : ""),
+                        $"{n.Quality}%\t{n.Band} ch{n.Channel}" + (_s.LastMbps.TryGetValue(n.Bssid, out var m) ? $"\t{m:0} Mbps" : ""),
                         n.Bssid == c?.Bssid, n.Bssid == _s.PinnedBssid, n.Bssid == _testingBssid)).ToList();
         string info = _s.LastTest is DateTime t ? $"Last speed test {t:ddd HH:mm}" : "No speed test yet";
         return new FlyoutModel(status, detail, c?.Ssid ?? _s.PinnedSsid ?? "", state, TrayIcons.Level(c?.Quality ?? 0), _scanning, nodes, _busy, _busyText,
@@ -259,13 +259,11 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
     public void OpenSettings() { _fly.HideFlyout(); _s.Save(); Open(Path.Combine(Settings.Dir, "settings.json")); }
     public void Quit() => ExitThread();
 
-    public void Rename(string bssid)
+    public void Rename(string bssid, string name)
     {
-        _fly.HideFlyout();
-        var name = Prompt.Show("Rename node", $"Name for {bssid}:", _s.NameOf(bssid) == bssid ? "" : _s.NameOf(bssid));
-        if (name == null) return;
         if (string.IsNullOrWhiteSpace(name)) _s.Names.Remove(bssid); else _s.Names[bssid] = name.Trim();
         _s.Save();
+        Log.Write($"renamed {bssid} -> {_s.NameOf(bssid)}");
         UpdateIcon();
     }
 
@@ -299,28 +297,5 @@ public sealed class TrayApp : ApplicationContext, IFlyoutActions
         _ni.Dispose();
         _wlan.Dispose();
         base.ExitThreadCore();
-    }
-}
-
-/// <summary>Minimal text-input dialog.</summary>
-static class Prompt
-{
-    public static string? Show(string title, string label, string value)
-    {
-        using var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterScreen,
-                                 MinimizeBox = false, MaximizeBox = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                                 Padding = new Padding(12), TopMost = true, ShowInTaskbar = false };
-        var lay = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
-        var tb = new TextBox { Text = value, Width = 260 };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-        lay.Controls.Add(new Label { Text = label, AutoSize = true }, 0, 0); lay.SetColumnSpan(lay.GetControlFromPosition(0, 0)!, 2);
-        lay.Controls.Add(tb, 0, 1); lay.SetColumnSpan(tb, 2);
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill };
-        buttons.Controls.Add(cancel); buttons.Controls.Add(ok);
-        lay.Controls.Add(buttons, 0, 2); lay.SetColumnSpan(buttons, 2);
-        f.Controls.Add(lay);
-        f.AcceptButton = ok; f.CancelButton = cancel;
-        return f.ShowDialog() == DialogResult.OK ? tb.Text : null;
     }
 }

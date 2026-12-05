@@ -12,7 +12,7 @@ Mesh systems broadcast one network name from several access points, and Windows 
 
 ## Features
 
-- **Snoop:** lists every access point (BSSID) that broadcasts your current network, with signal, band, channel and last measured speed. You can name the nodes ("Main router", "Upstairs", …).
+- **Snoop:** lists every access point (BSSID) that broadcasts your current network, with signal, band, channel and last measured speed. You can name the nodes ("Main router", "Upstairs" and so on).
 - **Speed test:** *Find fastest node* connects to each node in turn, downloads for a few seconds over several streams, and pins the winner.
 - **Pinning:** connect to and pin any node with one click. If Windows roams to another node, MeshPilot switches back within a few seconds, but only when the pinned node is visible with a usable signal, so it never leaves you offline.
 - **Tray icon at a glance:** the icon is a network-node glyph.
@@ -41,16 +41,16 @@ Click the tray icon to open the flyout.
 
 | Action | How |
 |---|---|
-| Connect to a node | Hover its card → **Connect** |
+| Connect to a node | Hover its card, click the Wi-Fi icon (it stays green on the node you are connected to) |
 | Pin / unpin a node | Pin button on the card |
-| Rename a node | Pencil button, or right-click the card |
+| Rename a node | Pencil icon, double-click the name, or right-click the card. Type, then Enter to save or Esc to cancel |
 | Find and pin the fastest node | **Find fastest node** (you'll see a short Wi-Fi drop for each node it switches to) |
 
 Settings live in `%APPDATA%\MeshPilot\settings.json`, and the log is `meshpilot.log` in the same folder.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MinSignal` | `40` | Only switch to a node with at least this signal quality (0–100) |
+| `MinSignal` | `40` | Only switch to a node with at least this signal quality (0 to 100) |
 | `SkipTwoPointFour` | `true` | Ignore 2.4 GHz access points |
 | `TestUrl` | Cloudflare speed endpoint | File downloaded during the test. Point it at a server **on your LAN** to measure Wi-Fi + mesh backhaul only, without internet noise |
 | `TestSeconds` / `TestStreams` | `6` / `4` | Length and parallelism of each node's test |

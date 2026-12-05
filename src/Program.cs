@@ -52,20 +52,22 @@ static class Program
         Directory.CreateDirectory(dir);
         var nodes = new List<NodeVm>
         {
-            new("aa:aa:aa:aa:aa:01", 1, "Main router", "81%  ·  5 GHz ch44  ·  440 Mbps", true, true, false),
-            new("aa:aa:aa:aa:aa:02", 2, "Satellite", "75%  ·  5 GHz ch100  ·  160 Mbps", false, false, false),
+            new("aa:aa:aa:aa:aa:01", 1, "Main router", "81%\t5 GHz ch44\t440 Mbps", true, true, false),
+            new("aa:aa:aa:aa:aa:02", 2, "Satellite", "75%\t5 GHz ch100\t160 Mbps", false, false, false),
         };
-        var m = new FlyoutModel("Main router", "5 GHz ch44  ·  -64 dBm  ·  link 735 Mbps", "HomeNet", IconState.Pinned, 3, false, nodes,
+        var m = new FlyoutModel("Main router", "5 GHz ch44\t-64 dBm\tlink 735 Mbps", "HomeNet", IconState.Pinned, 3, false, nodes,
                                 false, "", true, true, true, true, "Last speed test Fri 01:45");
         var busyNodes = new List<NodeVm> { nodes[0] with { Current = false }, nodes[1] with { Testing = true, Current = true } };
         var busy = m with { State = IconState.Busy, Scanning = false, Nodes = busyNodes, Busy = true, BusyText = "Testing Satellite (2/2)…" };
-        foreach (var (dark, model, name) in new[] { (false, m, "flyout-light"), (true, m, "flyout-dark"), (false, busy, "flyout-busy") })
+        foreach (var (dark, model, name) in new[] { (false, m, "flyout-light"), (true, m, "flyout-dark"), (false, busy, "flyout-busy"), (true, m, "flyout-rename") })
         {
             Theme.Refresh(dark);
             using var f = new Flyout(new NoActions());
             f.Apply(model, force: true);
             f.Location = new Point(-20000, -20000);
-            f.Show(); Application.DoEvents(); f.Refresh();
+            f.Show(); Application.DoEvents();
+            if (name == "flyout-rename") { f.Controls[0].Controls.OfType<NodeCard>().Last().BeginRename(); Application.DoEvents(); }
+            f.Refresh();
             using var bmp = new Bitmap(f.Width, f.Height);
             f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
             bmp.Save(Path.Combine(dir, name + ".png"));
@@ -85,7 +87,7 @@ static class Program
 
     sealed class NoActions : IFlyoutActions
     {
-        public void Connect(string b) { } public void Pin(string b) { } public void Unpin() { } public void Rename(string b) { }
+        public void Connect(string b) { } public void Pin(string b) { } public void Unpin() { } public void Rename(string b, string n) { }
         public void FindFastest() { } public void CancelTest() { } public void Rescan() { }
         public void SetKeepPinned(bool on) { } public void SetSkip24(bool on) { } public void SetAutostart(bool on) { }
         public void OpenLog() { } public void OpenSettings() { } public void Quit() { }

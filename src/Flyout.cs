@@ -14,7 +14,7 @@ public sealed record FlyoutModel(string Status, string Detail, string Ssid, Icon
 
 public interface IFlyoutActions
 {
-    void Connect(string bssid); void Pin(string bssid); void Unpin(); void Rename(string bssid);
+    void Connect(string bssid); void Pin(string bssid); void Unpin(); void Rename(string bssid, string name);
     void FindFastest(); void CancelTest(); void Rescan();
     void SetKeepPinned(bool on); void SetSkip24(bool on); void SetAutostart(bool on);
     void OpenLog(); void OpenSettings(); void Quit();
@@ -76,7 +76,8 @@ public sealed class Flyout : Form
     }
 
     protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); HideFlyout(); }
-    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) HideFlyout(); base.OnKeyDown(e); }
+    bool IsEditing => _stack.Controls.OfType<NodeCard>().Any(c => c.Editing);
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape && !IsEditing) HideFlyout(); base.OnKeyDown(e); }
 
     public void HideFlyout() { if (Visible) { Hide(); HiddenAt = DateTime.Now; } }
 
@@ -101,6 +102,7 @@ public sealed class Flyout : Form
     /// <summary>Rebuilds the content from a model (no-op if nothing changed). Keeps the bottom edge anchored.</summary>
     public void Apply(FlyoutModel m, bool force = false)
     {
+        if (IsEditing) return;                       // never rebuild under an open rename field
         if (!force && m.Key == _key) return;
         _key = m.Key;
         int bottom = Bottom;
@@ -120,7 +122,7 @@ public sealed class Flyout : Form
             var card = new NodeCard { Title = n.Name, Number = n.Number, Sub = n.Sub, Current = n.Current, Pinned = n.Pinned, Testing = n.Testing, Busy = m.Busy, Size = new Size(w, Dp(54)) };
             card.ConnectClicked += () => _a.Connect(n.Bssid);
             card.PinClicked += () => { if (n.Pinned) _a.Unpin(); else _a.Pin(n.Bssid); };
-            card.RenameClicked += () => _a.Rename(n.Bssid);
+            card.Renamed += name => _a.Rename(n.Bssid, name);
             Add(card, 0, 6);
         }
 
