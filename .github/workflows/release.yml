@@ -45,7 +45,9 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item out/small/MeshPilot.exe "dist/MeshPilot-$env:VERSION-win-x64.exe"
           Copy-Item out/standalone/MeshPilot.exe "dist/MeshPilot-$env:VERSION-win-x64-standalone.exe"
-          Get-ChildItem dist | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Out-File dist/SHA256SUMS.txt -Encoding ascii
+          $exes = @(Get-ChildItem dist -Filter *.exe)
+          $sums = $exes | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+          $sums | Out-File dist/SHA256SUMS.txt -Encoding ascii
 
       - name: Release notes
         shell: pwsh
