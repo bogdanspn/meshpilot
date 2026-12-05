@@ -17,6 +17,9 @@ public abstract class Widget : Control
         Cursor = Cursors.Default;
     }
 
+    /// <summary>Draw spinners as a fixed, well-formed frame (used for README screenshots).</summary>
+    public static bool FrozenSpinner;
+
     /// <summary>True while this widget shows an animated spinner (the flyout drives the redraws).</summary>
     public virtual bool Spinning => false;
 
@@ -28,6 +31,7 @@ public abstract class Widget : Control
         long t = Environment.TickCount64;
         float angle = t % 1000 / 1000f * 360f;
         float sweep = 60 + 200 * (0.5f + 0.5f * MathF.Sin(t / 1600f * MathF.Tau));
+        if (FrozenSpinner) { angle = 200; sweep = 250; }   // static frame for screenshots
         using var pen = new Pen(c, Dp(stroke)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         var rr = Rectangle.Inflate(r, -Dp(stroke), -Dp(stroke));
         g.DrawArc(pen, rr, angle, sweep);
@@ -135,12 +139,12 @@ public sealed class NodeCard : Widget
     readonly ToolTip _tip = new();
     string? _tipShown;
 
-    // right-to-left: pin, rename, connect/connected
+    // right-to-left: pin, connect/connected, rename
     Rectangle PinBtn => new(Width - Dp(38), (Height - Dp(30)) / 2, Dp(30), Dp(30));
-    Rectangle EditBtn => new(Width - Dp(70), (Height - Dp(30)) / 2, Dp(30), Dp(30));
-    Rectangle WifiBtn => new(Width - Dp(102), (Height - Dp(30)) / 2, Dp(30), Dp(30));
+    Rectangle WifiBtn => new(Width - Dp(70), (Height - Dp(30)) / 2, Dp(30), Dp(30));
+    Rectangle EditBtn => new(Width - Dp(102), (Height - Dp(30)) / 2, Dp(30), Dp(30));
     int TextLeft => Dp(50);
-    Rectangle TitleRect => new(TextLeft, Dp(7), WifiBtn.Left - Dp(6) - TextLeft, Dp(22));
+    Rectangle TitleRect => new(TextLeft, Dp(7), EditBtn.Left - Dp(6) - TextLeft, Dp(22));
 
     protected override void Draw(Graphics g)
     {

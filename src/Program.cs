@@ -50,6 +50,7 @@ static class Program
     static void Preview(string dir)
     {
         Directory.CreateDirectory(dir);
+        Widget.FrozenSpinner = true;
         var nodes = new List<NodeVm>
         {
             new("aa:aa:aa:aa:aa:01", 1, "Main router", "81%\t5 GHz ch44\t440 Mbps", true, true, false),
@@ -59,7 +60,7 @@ static class Program
                                 false, "", true, true, true, true, "Last speed test Fri 01:45");
         var busyNodes = new List<NodeVm> { nodes[0] with { Current = false }, nodes[1] with { Testing = true, Current = true } };
         var busy = m with { State = IconState.Busy, Scanning = false, Nodes = busyNodes, Busy = true, BusyText = "Testing Satellite (2/2)…" };
-        foreach (var (dark, model, name) in new[] { (false, m, "flyout-light"), (true, m, "flyout-dark"), (false, busy, "flyout-busy"), (true, m, "flyout-rename") })
+        foreach (var (dark, model, name) in new[] { (false, m, "flyout-light"), (true, m, "flyout-dark"), (true, busy, "flyout-busy"), (true, m, "flyout-rename") })
         {
             Theme.Refresh(dark);
             using var f = new Flyout(new NoActions());
@@ -71,6 +72,13 @@ static class Program
             using var bmp = new Bitmap(f.Width, f.Height);
             f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
             bmp.Save(Path.Combine(dir, name + ".png"));
+            if (name is "flyout-light" or "flyout-busy")
+            {
+                bool heroDark = name == "flyout-busy";
+                if (heroDark && !dark) continue;
+                using var hero = Hero(bmp, heroDark, f.DeviceDpi / 96f, model.State, model.Level);
+                hero.Save(Path.Combine(dir, heroDark ? "preview-dark.png" : "preview-light.png"));
+            }
         }
         // icon strip: states x signal levels, at 64 px for inspection
         using var strip = new Bitmap(64 * 4 + 50, 64 * 4 + 50);
@@ -91,5 +99,66 @@ static class Program
         public void FindFastest() { } public void CancelTest() { } public void Rescan() { }
         public void SetKeepPinned(bool on) { } public void SetSkip24(bool on) { } public void SetAutostart(bool on) { }
         public void OpenLog() { } public void OpenSettings() { } public void Quit() { }
+    }
+
+    /// <summary>Marketing shot: flyout with rounded corners and a soft shadow on a gradient, above a slim taskbar.</summary>
+    static Bitmap Hero(Bitmap fly, bool dark, float sc, IconState state, int level)
+    {
+        int S(float v) => (int)Math.Round(v * sc);
+        int margin = S(110), taskbar = S(48), gap = S(12);
+        int w = fly.Width + margin * 2, h = fly.Height + S(70) + gap + taskbar;
+        var bmp = new Bitmap(w, h);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+
+        // background: diagonal gradient plus two soft glows
+        var full = new Rectangle(0, 0, w, h);
+        var (c1, c2, glowA, glowB) = dark
+            ? (Color.FromArgb(15, 23, 42), Color.FromArgb(46, 16, 101), Color.FromArgb(70, 16, 185, 129), Color.FromArgb(80, 59, 130, 246))
+            : (Color.FromArgb(224, 242, 254), Color.FromArgb(237, 233, 254), Color.FromArgb(90, 52, 211, 153), Color.FromArgb(80, 96, 165, 250));
+        using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(full, c1, c2, 35f)) g.FillRectangle(bg, full);
+        Glow(g, new RectangleF(-w * 0.25f, h * 0.35f, w * 0.8f, w * 0.8f), glowA);
+        Glow(g, new RectangleF(w * 0.5f, -w * 0.35f, w * 0.8f, w * 0.8f), glowB);
+
+        // flyout: soft shadow, rounded clip, hairline border
+        var fr = new Rectangle((w - fly.Width) / 2, S(70) - S(14), fly.Width, fly.Height);
+        float rad = S(8);
+        for (int i = 18; i >= 1; i--)
+        {
+            using var sp = TrayIcons.RoundRect(new RectangleF(fr.X - i, fr.Y - i + S(10), fr.Width + 2 * i, fr.Height + 2 * i), rad + i);
+            using var sb = new SolidBrush(Color.FromArgb(dark ? 8 : 3, 0, 0, 0));
+            g.FillPath(sb, sp);
+        }
+        using (var clip = TrayIcons.RoundRect(fr, rad))
+        {
+            g.SetClip(clip);
+            g.DrawImage(fly, fr);
+            g.ResetClip();
+            using var pen = new Pen(dark ? Color.FromArgb(70, 70, 70) : Color.FromArgb(215, 215, 215));
+            g.DrawPath(pen, clip);
+        }
+
+        // taskbar with the tray icon under the flyout and a clock
+        var tb = new Rectangle(0, h - taskbar, w, taskbar);
+        using (var tbBrush = new SolidBrush(dark ? Color.FromArgb(225, 28, 28, 28) : Color.FromArgb(225, 243, 243, 243))) g.FillRectangle(tbBrush, tb);
+        using (var line = new Pen(dark ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(40, 0, 0, 0))) g.DrawLine(line, 0, tb.Top, w, tb.Top);
+        var trayCenter = new Point(fr.X + fr.Width / 2, tb.Top + taskbar / 2);
+        var hl = new Rectangle(trayCenter.X - S(18), trayCenter.Y - S(18), S(36), S(36));
+        using (var hp = TrayIcons.RoundRect(hl, S(5)))
+        using (var hb = new SolidBrush(dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0))) g.FillPath(hb, hp);
+        TrayIcons.DrawGlyph(g, RectangleF.Inflate(hl, -S(8), -S(8)), TrayIcons.ColorOf(state), level, 2.6f);
+        var fg = dark ? Color.White : Color.FromArgb(27, 27, 27);
+        TextRenderer.DrawText(g, "02:16", Fonts.Get(Theme.TextFont, 9f, FontStyle.Regular), new Rectangle(w - S(90), tb.Top, S(70), taskbar), fg,
+                              TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        return bmp;
+    }
+
+    static void Glow(Graphics g, RectangleF r, Color c)
+    {
+        using var path = new System.Drawing.Drawing2D.GraphicsPath();
+        path.AddEllipse(r);
+        using var pg = new System.Drawing.Drawing2D.PathGradientBrush(path) { CenterColor = c, SurroundColors = new[] { Color.FromArgb(0, c) } };
+        g.FillEllipse(pg, r);
     }
 }
